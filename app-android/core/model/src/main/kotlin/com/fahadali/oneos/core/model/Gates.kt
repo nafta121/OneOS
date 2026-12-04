@@ -247,7 +247,7 @@ object SwitchGates {
     const val R_ANDROID_EXPERIMENTAL = "experimental-a17-on-a16"
 
     /** The tick of [R_ANDROID_EXPERIMENTAL] at Switch. */
-    const val A17_ON_A16_ACK = "I understand this is an experimental test: One UI 9.5 on One UI 8, with the camera off"
+    const val A17_ON_A16_ACK = "I understand this is an experimental test: One UI 9.5 on One UI 8"
     const val R_FORM_MISMATCH = "mismatch"
     const val R_IMAGE_NOT_IN_BUILD = "not-in-build"
     const val R_IMAGE_OTHER_SERIES = "other-series"
@@ -330,7 +330,7 @@ object SwitchGates {
         f.customRom?.let { out += Gate(it) }
         out += Gate(root(f))
         out += profileGate(f, resolution, profiles, switching, choice, image, images)
-        val android = android(f, image, profile, images, input.a17OnA16, choice?.packageSetId)
+        val android = android(f, image, profile, images, input.a17OnA16, choice?.packageSetId, choice)
         out += Gate(android, if (switching && android.reason == R_ANDROID_EXPERIMENTAL) A17_ON_A16_ACK else null)
         if (profile != null) {
             out += Gate(form(f, profile))
@@ -497,7 +497,7 @@ object SwitchGates {
      * is offered (0.4.85: every image of the build counted before, so a One UI 8.5 phone whose systems are
      * all Android 17 passed here and was refused by the installd gate as "One UI was updated").
      */
-    private fun android(f: DeviceFacts, image: ImageRef?, profile: PhoneProfile?, images: List<ImageRef>, a17OnA16: Boolean = false, setId: String? = null): Finding {
+    private fun android(f: DeviceFacts, image: ImageRef?, profile: PhoneProfile?, images: List<ImageRef>, a17OnA16: Boolean = false, setId: String? = null, choice: ImageChoice? = null): Finding {
         val offered = profile?.choices?.mapNotNull { Images.byId(it.imageId, images) }?.map { it.sdk }?.distinct()?.sorted().orEmpty()
         val sdks = image?.let { listOf(it.sdk) } ?: offered.ifEmpty { images.map { it.sdk }.distinct().sorted() }
         val have = f.androidRelease.ifEmpty { AndroidRelease.name(f.sdk) }
@@ -508,12 +508,21 @@ object SwitchGates {
         return if (f.sdk in sdks) {
             Finding(ID_ANDROID, Level.OK, "Android ${AndroidRelease.name(f.sdk)}", "SDK ${f.sdk}, the same as the image.")
         } else if (experimental) {
-            // 0.5.57 (owner: "bring COS and OneUI 9.5 to S22 series and others on OneUI 8/8.5 to ... Stable"): the
-            // pair passes like a same-version system, no warning or tick; its sets read One UI 8's codes at runtime.
-            Finding(
-                ID_ANDROID, Level.OK, "Android $have",
-                "This phone runs Android $have (SDK ${f.sdk}); this system's OneOS files are made for it.",
-            )
+            // Pass silently only where this (profile, image) pair has start evidence; a chosen
+            // untested pair warns with a tick. With nothing chosen yet, the offer itself is enough.
+            if (image == null || choice?.tested == true) {
+                Finding(
+                    ID_ANDROID, Level.OK, "Android $have",
+                    "This phone runs Android $have (SDK ${f.sdk}); this system's OneOS files are made for it.",
+                )
+            } else {
+                Finding(
+                    ID_ANDROID, Level.WARN, "Android $have (experimental pairing)",
+                    "This phone runs Android $have (SDK ${f.sdk}); this system is an Android 17 system " +
+                        "running next to it. This pairing has no start evidence on this phone model yet.",
+                    R_ANDROID_EXPERIMENTAL,
+                )
+            }
         } else if (image != null && Experimental.a17OnA16Offered(f.sdk, profile, a17OnA16, images)) {
             // Another system of this phone in the tester build: it needs One UI's own Android version.
             block(
