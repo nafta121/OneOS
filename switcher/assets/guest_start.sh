@@ -499,8 +499,8 @@ if [ "$LAYOUT_HIDDEN" = 1 ] && [ "${ONEOS_GUEST_FOLD:-layout}" != off ]; then
         # the cover, 1 half open and 2 open on the inner panel (4 and 5, both
         # panels on, left out). Run 43 had only 0 and 3, so its rear display
         # state went to the inner panel. ColorOS keeps Samsung's 0 and 3.
-        if [ "${ONEOS_PROFILE:-}" = f8 ] && [ "${ONEOS_GUEST_FORM:-}" = fold ] &&
-           grep -qx 'ro.build.PDA=S948BXXU6ZZKN' /system/build.prop 2>/dev/null; then
+        if case "${ONEOS_PROFILE:-}" in f8|f8u) true ;; *) false ;; esac && [ "${ONEOS_GUEST_FORM:-}" = fold ] &&
+           grep -qxE 'ro.build.PDA=S948BXXU6ZZK[NU]' /system/build.prop 2>/dev/null; then
             # Fold8's native states mark CLOSE and TENT as OUTER_PRIMARY.
             STATES="-1:$INNER:$COVER 0:$COVER:$INNER 1:$COVER:$INNER 3:$INNER:$COVER"
             LNOTE="Fold8 One UI 9.5: closed and tent use the cover; open uses the inner."
@@ -593,8 +593,8 @@ LAYOUT
         # Fold8 One UI 9.5 reports 213 physical dpi for both displays even
         # when ro.sf.lcd_density is 420. Set a guest WindowManager default
         # for each physical panel before system_server reads its settings.
-        if [ "${ONEOS_PROFILE:-}" = f8 ] && [ "${ONEOS_GUEST_FORM:-}" = fold ] &&
-           grep -qx 'ro.build.PDA=S948BXXU6ZZKN' /system/build.prop 2>/dev/null; then
+        if case "${ONEOS_PROFILE:-}" in f8|f8u) true ;; *) false ;; esac && [ "${ONEOS_GUEST_FORM:-}" = fold ] &&
+           grep -qxE 'ro.build.PDA=S948BXXU6ZZK[NU]' /system/build.prop 2>/dev/null; then
             f8_density=$(getprop ro.sf.lcd_density)
             case "$f8_density" in
                 [2-6][0-9][0-9]) [ "$f8_density" -ge 240 ] && [ "$f8_density" -le 640 ] || f8_density=420 ;;
@@ -734,6 +734,16 @@ for id in $(dumpsys SurfaceFlinger --display-id 2>/dev/null | sed -n 's/^Display
     lo=$2; [ -f /data/oneos_adaptive ] && [ "$4" -ge 48 ] && [ "$4" -lt "$2" ] && lo=$4
     r=$(timeout 5 service call SurfaceFlinger 1035 i32 "$1" i64 "$id" f "$lo" f "$2" 2>&1 | tr -s ' \n' ' ' | cut -c1-120)
     echo "display $id: through mode $3 ($4 Hz) to mode $1, pinned at $2 Hz, rendering $lo-$2: $r"
+    # 0.5.56 (owner, A36 Evolution X: "60hz for a36 etc ... not locked to 120hz always", tested live 11-30): on an
+    # adaptive panel, once the composer has the top mode, the pin comes off again and DisplayManager switches the
+    # panel itself (the guest's Screen refresh rate settings; 60 Hz on a still screen, 120 Hz on touch and while
+    # anything moves, with the framework's default at 120: OneOSDefaultRefresh.apk). SurfaceFlinger clears its
+    # backdoor flag only when a backdoor call fails, so a mode id the display does not have ends it.
+    # ONEOS_GUEST_DM_REFRESH=0 keeps the render-only range above.
+    if [ "$lo" != "$2" ] && [ -f /data/oneos_dm_refresh ]; then
+        r=$(timeout 5 service call SurfaceFlinger 1035 i32 999 i64 "$id" f "$lo" f "$2" 2>&1 | tr -s ' \n' ' ' | cut -c1-80)
+        echo "display $id: pin released to DisplayManager (panel $lo-$2 Hz): $r"
+    fi
     n=$((n + 1))
 done
 [ "$n" -gt 0 ] || echo "no physical displays listed yet"
@@ -885,6 +895,8 @@ while [ $n -lt 10 ]; do
     n=$((n + 1)); sleep 3
 done
 usc=$(echo "$D" | sed -n 's/^useSurfaceControl=\([a-z]*\) .*/\1/p' | head -n 1)
+# For the next prepare (guest_prepare.sh BL_LIGHTS): whether this phone's composer takes the brightness.
+case "$usc" in true|false) echo "$usc" > /data/oneos_bl_usc 2>/dev/null ;; esac
 force=$(echo "$D" | sed -n 's/^useSurfaceControl=[a-z]* (force_anyway? \([a-z]*\))$/\1/p' | head -n 1)
 lo=$(echo "$D" | sed -n 's/^mScreenBrightnessRangeMinimum=//p' | head -n 1)
 hi=$(echo "$D" | sed -n 's/^mScreenBrightnessRangeMaximum=//p' | head -n 1)
@@ -1493,16 +1505,36 @@ if [ -f /data/guest_audio.flag ]; then
     # "A2dp routing was requested even though not ready" and kept the speaker
     # (Galaxy S26 b025cad0 and cdd92328; One UI's order on the S24: 87a4d7f1).
     # That line triggers the same key.
+    # 0.5.57: on the A56 (PixelOS a0fbc470) the key came a second after the route ("not ready" at 12:10:15.591,
+    # A2dpSuspended=false applied at 12:10:16.620), but the HAL had already put the output in standby, and it
+    # decides readiness only when a route to the A2DP device is requested: it skipped every write for the rest of
+    # the session (6055 "checkPreConditionForWrite: skip ... by device disconnection or suspended state" lines),
+    # and nothing asked for the route again. Those skip lines (every 50th, about 2 s) now get the key and then
+    # OneOSAudioParam --reroute: media off A2DP for 300 ms and back, so the policy requests the route again with
+    # A2DP enabled. Same limits (3 s, 5 tries, never in a call).
     # ONEOS_GUEST_A2DP_NUDGE=0 leaves it out.
     if [ "${ONEOS_GUEST_A2DP_NUDGE:-1}" = 1 ] &&
        { service check android.hardware.audio.core.IModule/bluetooth 2>/dev/null | grep -q ": found" ||
          [ "$(getprop ro.soc.manufacturer)" = Samsung ]; }; then
         echo "=== $(date '+%F %T') session: Bluetooth stream watch (A2dpSuspended=false when the HAL drops A2DP writes)" >> /data/oneos_a2dp.log
+        # 0.5.59 (A56 ColorOS 003a2832: the watch never fired, 0 HAL lines below E): One UI's global log.tag is E and
+        # ColorOS keeps it, so the HAL lines it reads were never written. Those five tags at the levels it reads, for
+        # the session (return_to_oneui.sh puts every log.tag back from the baseline).
+        for tl in audio_hw_playback:W audio_hw_HalOdmAdapter:I audio_hw_a2dp_proxy:I AHAL_StreamBluetooth:D AHAL_BluetoothAudioPort:I; do
+            setprop "log.tag.${tl%%:*}" "${tl#*:}" 2>/dev/null
+        done
         $BB sh -c 'bb=$1; last=0; fails=0; sent=0
-            logcat -v brief -T 1 -s AHAL_StreamBluetooth:D AHAL_BluetoothAudioPort:I audio_hw_playback:W audio_hw_a2dp_proxy:I 2>/dev/null | while IFS= read -r l; do
+            skips=0
+            logcat -v brief -T 1 -s AHAL_StreamBluetooth:D AHAL_BluetoothAudioPort:I audio_hw_playback:W audio_hw_a2dp_proxy:I audio_hw_HalOdmAdapter:V 2>/dev/null | while IFS= read -r l; do
+                act=key
                 case "$l" in
                     *"stream state is disabled"*|*"A2dp routing was requested even though not ready"*) ;;
+                    *"checkPreConditionForWrite: skip"*)
+                        skips=$((skips + 1))
+                        [ $((skips % 50)) = 1 ] || continue
+                        act=reroute ;;
                     *"standby"*"done"*|*"start"*"STARTED"*|*"proxy_a2dp_open"*)
+                        skips=0
                         [ "$sent" = 1 ] && { echo "$(date +%T) Bluetooth stream back: ${l#*: }" | cut -c1-200; sent=0; fails=0; }
                         continue ;;
                     *) continue ;;
@@ -1517,8 +1549,11 @@ if [ -f /data/guest_audio.flag ]; then
                     [ $fails -lt 5 ] || { echo "$(date +%T) Bluetooth stream still disabled after 5 tries: watch off for the session"; exit 0; }
                 fi
                 r=$({ /system/bin/sh /data/oneos_genv.sh /system/bin/env CLASSPATH=/data/oneos_edm_stub.dex /system/bin/app_process /system/bin OneOSAudioParam "A2dpSuspended=false" || service call media.audio_flinger 18 i32 0 s16 "A2dpSuspended=false"; } 2>&1 | tr -s " \n" " " | head -c 80)
+                if [ "$act" = reroute ]; then
+                    r="$r; $(/system/bin/sh /data/oneos_genv.sh /system/bin/env CLASSPATH=/data/oneos_edm_stub.dex /system/bin/app_process /system/bin OneOSAudioParam --reroute 2>&1 | tr -s " \n" " " | head -c 80)"
+                fi
                 sent=1
-                echo "$(date +%T) HAL kept A2DP off (${l#*: }): A2dpSuspended=false to AudioFlinger: $r" | cut -c1-260
+                echo "$(date +%T) HAL kept A2DP off (${l#*: }): A2dpSuspended=false to AudioFlinger$([ "$act" = reroute ] && echo ", media route again"): $r" | cut -c1-300
             done' oneos_a2dp_watch "$BB" >> /data/oneos_a2dp.log 2>&1 &
         echo "[Pivoted Root] A2DP: Bluetooth stream watch on (the HAL has a bluetooth module; /data/oneos_a2dp.log)"
     fi
@@ -1551,8 +1586,21 @@ if [ -f /data/guest_audio.flag ]; then
         # at 2 s, and Samsung audioserver killed the Pixel framework (Invalid usage
         # 1005; S23 Ultra Pixel 2f5a8be9, "the other system stopped" at 60 s).
         t=0; a=-1; d=0
+        # 0.5.59 (A15 PixelOS 302c6065, mic dead): an audioserver of this system that registered while the one
+        # started here was taken for dead is adopted, and the extra one stopped. There the first one (16166)
+        # registered, a second (16471) was started next to it and never could, and the hand-over then put One UI s
+        # audioserver beside the guest one: every recording failed (getOutputForAttr -19, listAudioPorts failed).
+        alive() { grep -q audioserver /proc/$1/cmdline 2>/dev/null; }
+        ours() { alive $1 && [ "$(readlink /proc/$1/ns/mnt 2>/dev/null)" = "$(readlink /proc/self/ns/mnt 2>/dev/null)" ]; }
         while [ "$(owner)" != "$as" ]; do
-            if ! kill -0 $as 2>/dev/null; then
+            o=$(owner)
+            if [ -n "$o" ] && [ "$o" != "$as" ] && ours $o; then
+                alive $as && kill -9 $as 2>/dev/null
+                echo "$(date +%T) guest audioserver $o registered, not $as: $o kept (${t}s)"
+                as=$o
+                break
+            fi
+            if ! alive $as; then
                 [ $d -lt 3 ] || break
                 d=$((d + 1)); sleep 2; t=$((t + 2))
                 ([ -f /data/oneos_audio_rt ] && ulimit -r 99 2>/dev/null; exec /system/bin/audioserver) > /dev/null 2>&1 & as=$!
@@ -1567,12 +1615,20 @@ if [ -f /data/guest_audio.flag ]; then
             sleep 2; t=$((t + 2)); [ $a -lt 0 ] || a=$((a + 2))
         done
         if [ "$(owner)" != "$as" ]; then
-            if [ $d -ge 3 ] && ! kill -0 $as 2>/dev/null; then handover "guest audioserver died 4 times before it registered (${t}s)"
+            if [ $d -ge 3 ] && ! alive $as; then handover "guest audioserver died 4 times before it registered (${t}s)"
             elif [ $a -lt 0 ]; then handover "guest audioserver did not register in ${t}s (no guest framework in that time)"
             else handover "guest audioserver did not register in ${t}s (${a}s after the guest framework came up)"; fi
             exit 0
         fi
         echo "$(date +%T) guest audioserver $as registered after ${t}s"
+        # 0.5.56: the audio HAL pid once more now that this audioserver owns it. A HAL
+        # that restarted with an audioserver here (one that died before it registered,
+        # or a keeper restart below) left the start record on the old pid, and the next
+        # guest restart took the HAL it kept for a fresh one: no speaker output for the
+        # session (A34 ColorOS e8b70caf: HAL 7314 recorded, 7611 serving, sound gone
+        # after the second animation-level soft restart).
+        rechal() { hp=$(dumpsys --pid android.hardware.audio.core.IModule/default 2>/dev/null | head -n 1 | tr -dc 0-9); [ -z "$hp" ] || echo "$hp" > /data/oneos_audio_hal.pid; }
+        rechal
         # 0.5.13, Samsung SoC (Exynos): A2dpSuspended=false before any earbuds connect.
         # Samsung s audio HAL opens its A2DP stream only at the connect, and only when A2DP
         # is not suspended then; One UI s Bluetooth app clears it first, the guest never
@@ -1608,7 +1664,17 @@ if [ -f /data/guest_audio.flag ]; then
         hotword_off() {
             g=com.google.android.googlequicksearchbox
             o=$(/system/bin/sh /data/oneos_genv.sh /system/bin/cmd appops set $g RECORD_AUDIO_HOTWORD ignore 2>&1 | tr -s " \n" " " | head -c 80)
-            /system/bin/sh /data/oneos_genv.sh /system/bin/cmd role remove-role-holder --user 0 android.app.role.ASSISTANT $g >/dev/null 2>&1
+            # Not in ColorOS (coloros22test10, Exynos S22 Homak 2a7d158b): there the removal makes the role controller
+            # grant the fallback assistant, whose AssistantRoleBehavior.grantAsUser calls
+            # VoiceInteractionManager.clearReadScreenContextRequestDeniedCount() on a null manager, and system_server
+            # died 70 s in (FATAL EXCEPTION IN SYSTEM PROCESS: RoleControllerService). The app op, the empty voice
+            # interaction service and Bixby wake-up off still apply there.
+            # 0.5.58 (S23 HyperOS 4 683c420d): the same crash 9 s into system_server when the removal landed before
+            # VoiceInteractionManagerService was published; so only once that service is up (the 30 s re-check
+            # removes it later).
+            [ -e /system/framework/oplus-services.jar ] ||
+                ! /system/bin/sh /data/oneos_genv.sh /system/bin/service check voiceinteraction 2>/dev/null | grep -q ": found" ||
+                /system/bin/sh /data/oneos_genv.sh /system/bin/cmd role remove-role-holder --user 0 android.app.role.ASSISTANT $g >/dev/null 2>&1
             /system/bin/sh /data/oneos_genv.sh /system/bin/settings put secure voice_interaction_service "" >/dev/null 2>&1
             /system/bin/sh /data/oneos_genv.sh /system/bin/pm disable-user --user 0 com.samsung.android.bixby.wakeup >/dev/null 2>&1
             /system/bin/sh /data/oneos_genv.sh /system/bin/am force-stop $g >/dev/null 2>&1
@@ -1620,7 +1686,20 @@ if [ -f /data/guest_audio.flag ]; then
         if [ "${ONEOS_GUEST_HOTWORD_KEEP:-0}" != 1 ] &&
            { getprop ro.soc.model; getprop ro.hardware; getprop ro.board.platform; } 2>/dev/null | grep -qi "s5e9925"; then
             hotword_off
+            KALAMA_HW=1
             echo "$(date +%T) Exynos 2200 (s5e9925): voice wake-up off before the first model load (assistant role, Hey Google hotword, Bixby wake-up; the VTS DSP reset the phone on 0.5.49)" | tee -a /data/oneos_hotword_off.log
+        fi
+        # 0.5.56 (S23+ Snapdragon SM8550 Filiposek09 91e84f57 / 1c61af25, One UI 9.5): at screen off the sound trigger
+        # restored its voice wake-up recognition on the low-power mic (PAL StreamSoundTrigger ST_STATE_SSR -> start,
+        # SINGLE_MIC_16KHZ_16BIT_RAW_LPI); 1.3 s later the ADSP audio domain went down (sscrpcd/audioadsprpcd
+        # "Connection reset by peer"), the screen stayed black, and this kernel panics on it ("Kernel panic - not
+        # syncing: PDR: Indication notifier msm/adsp/audio_pd"). The guard below reacts after the crash, too late
+        # for a panic: on kalama it runs at the start.
+        if [ "${ONEOS_GUEST_HOTWORD_KEEP:-0}" != 1 ] &&
+           { getprop ro.soc.model; getprop ro.hardware; getprop ro.board.platform; } 2>/dev/null | grep -qiE "kalama|SM8550"; then
+            hotword_off
+            KALAMA_HW=1
+            echo "$(date +%T) Snapdragon 8 Gen 2 (kalama): voice wake-up off before the first model load (the ADSP audio domain went down at screen off and the kernel panicked)" | tee -a /data/oneos_hotword_off.log
         fi
         miss=0; r=0; last=0; qc=0
         while [ -f /data/guest_audio.flag ]; do
@@ -1632,6 +1711,21 @@ if [ -f /data/guest_audio.flag ]; then
             # new recognition, every 0.7 s (23 starts), and every stream failed (Sound card offline/standby). Every
             # 30 s, until the off file exists: once that order is in the log, the same hotword_off.
             qc=$((qc + 1))
+            # 0.5.56 (S23+ s23test1 40f4c0d2, Filiposek09: crashed while updating apps from Google Play): an update of
+            # the Google app can set the voice assistant up again, and the off file written above keeps the check
+            # below from ever running. On kalama the state set at the start is checked every 30 s and restored when it drifted.
+            if [ "${KALAMA_HW:-0}" = 1 ] && [ $((qc % 10)) -eq 5 ]; then
+                vis=$(/system/bin/sh /data/oneos_genv.sh /system/bin/settings get secure voice_interaction_service 2>/dev/null)
+                hop=$(/system/bin/sh /data/oneos_genv.sh /system/bin/cmd appops get com.google.android.googlequicksearchbox RECORD_AUDIO_HOTWORD 2>/dev/null)
+                # 0.5.59: the assistant role too. hotword_off leaves it until the voice interaction service is published
+                # (S23 HyperOS 683c420d), so a start that came before it is finished here (also on the Exynos 2200).
+                ast=$(/system/bin/sh /data/oneos_genv.sh /system/bin/cmd role get-role-holders --user 0 android.app.role.ASSISTANT 2>/dev/null)
+                if { [ -n "$vis" ] && [ "$vis" != null ]; } || ! echo "$hop" | grep -q ignore ||
+                   { [ ! -e /system/framework/oplus-services.jar ] && echo "$ast" | grep -q googlequicksearchbox; }; then
+                    hotword_off
+                    echo "$(date +%T) voice wake-up was set up again (voice_interaction_service [$vis], assistant [$ast], $(echo "$hop" | head -c 60)): off again" | tee -a /data/oneos_hotword_off.log
+                fi
+            fi
             if [ $((qc % 10)) -eq 0 ] && [ ! -f /data/oneos_hotword_off.log ] && [ "${ONEOS_GUEST_HOTWORD_KEEP:-0}" != 1 ] &&
                logcat -d -b main -s COSR:I 2>/dev/null | grep -q "state(0) service(avs/audio)" &&
                logcat -d -b main -s PAL:I COSR:I 2>/dev/null | grep -E "SoundTriggerEngineGsl: StartRecognition|state\(0\) service\(avs/audio\)" |
@@ -1639,8 +1733,18 @@ if [ -f /data/guest_audio.flag ]; then
                 hotword_off
                 echo "$(date +%T) Qualcomm ADSP audio domain went down right after a voice wake-up recognition start: Hey Google DSP hotword off" | tee /data/oneos_hotword_off.log
             fi
-            if ! kill -0 $as 2>/dev/null; then why="died"
+            # 0.5.59 (A34 HyperOS 7ed8f4f8: no sound all session): an audioserver that came up while the audio HAL was
+            # still restarting registered without an audio policy manager (dumpsys: AudioPolicyManager: 0x0, no output
+            # thread) and nothing restarted it. Checked every 30 s, twice a session at most: then the same restart.
+            nopol=0
+            if [ $((qc % 10)) -eq 7 ] && [ "${npr:-0}" -lt 2 ] && alive $as &&
+               dumpsys media.audio_policy 2>/dev/null | grep -q "^AudioPolicyManager: 0x0"; then
+                sleep 10
+                dumpsys media.audio_policy 2>/dev/null | grep -q "^AudioPolicyManager: 0x0" && nopol=1
+            fi
+            if ! alive $as; then why="died"
             elif [ "$(owner)" != "$as" ]; then why="media.audio_policy taken"
+            elif [ $nopol = 1 ]; then why="up without an audio policy manager (no outputs)"; npr=$((${npr:-0} + 1)); miss=1
             else miss=0; continue; fi
             miss=$((miss + 1)); [ $miss -lt 2 ] && continue
             kill -9 $as 2>/dev/null
@@ -1692,7 +1796,7 @@ if [ -f /data/guest_audio.flag ]; then
             fi
             ([ -f /data/oneos_audio_rt ] && ulimit -r 99 2>/dev/null; exec /system/bin/audioserver) > /dev/null 2>&1 & as=$!; miss=0; r=$((r + 1))
             echo "$(date +%T) guest audioserver $why, restarted as $as"
-            ( n=0; while [ $n -lt 30 ] && [ "$(owner)" != "$as" ]; do sleep 2; n=$((n + 1)); done; unsusp ) &
+            ( n=0; while [ $n -lt 30 ] && [ "$(owner)" != "$as" ]; do sleep 2; n=$((n + 1)); done; unsusp; rechal ) &
         done' sh "$AS_PID" </dev/null >> /data/audio_keeper.log 2>&1 &
 fi
 
@@ -2211,7 +2315,9 @@ rm -f /dev/socket/zygote /dev/socket/usap_pool_primary 2>/dev/null || true
 # and the return sweeps the spawner with the other guest processes.
 if [ -x /system_ext/bin/hyos_spawner ] && [ -x /data/socket_exec ]; then
     rm -f /dev/socket/hyos_spawner
-    /data/socket_exec hyos_spawner /system_ext/bin/hyos_spawner /system_ext/bin --spawner --start-spawner-server \
+    # RUST_BACKTRACE: S26 Ultra HyperOS 6a6f1a40, the launcher died at each start (GLOBAL_RUNTIME not set) after the
+    # spawner's "panicked at src/app.rs:163:35 ... unwrap() on a None value"; the backtrace names what was missing.
+    RUST_BACKTRACE=1 /data/socket_exec hyos_spawner /system_ext/bin/hyos_spawner /system_ext/bin --spawner --start-spawner-server \
         </dev/null >/data/hyos_spawner.log 2>&1 &
     echo "[Pivoted Root] hyos_spawner PID: $! (socket /dev/socket/hyos_spawner)"
 fi
@@ -2265,15 +2371,15 @@ FOLD8_RESTORE_DEX_HOME=0
 if [ "$(cat /data/oneos_fold_mode 2>/dev/null)" = layout ] && [ "${ONEOS_GUEST_FOLD_CONTINUE:-1}" = 1 ]; then
     FOLD_CONTINUE=1
 fi
-if { [ "${ONEOS_PROFILE:-}" = f8 ] && [ "$(getprop ro.product.model)" = SM-F971B ] ||
+if { [ "${ONEOS_PROFILE:-}" = f8 ] && [ "$(getprop ro.product.model)" = SM-F971B ] || [ "${ONEOS_PROFILE:-}" = f8u ] ||
      case "${ONEOS_PROFILE:-}:$(getprop ro.product.model)" in tab-*:*|*:SM-X510|*:SM-X516*) true ;; *) false ;; esac; } &&
-   grep -qx 'ro.build.PDA=S948BXXU6ZZKN' /system/build.prop &&
+   grep -qxE 'ro.build.PDA=S948BXXU6ZZK[NU]' /system/build.prop &&
    [ ! -e /data/.oneui95-fold8-taskbar ] && [ ! -L /data/.oneui95-fold8-taskbar ]; then
     FOLD8_TASKBAR=1
 fi
 # Restore the narrow live launcher recovery once the running services JAR
 # prevents the inactive internal display from starting SecondaryLauncher.
-if [ "${ONEOS_PROFILE:-}" = f8 ] && [ -f /data/.oneui95-fold8-secondary-home-temporary ] &&
+if case "${ONEOS_PROFILE:-}" in f8|f8u) true ;; *) false ;; esac && [ -f /data/.oneui95-fold8-secondary-home-temporary ] &&
    [ ! -L /data/.oneui95-fold8-secondary-home-temporary ] &&
    [ "$($BB sha256sum /system/framework/services.jar | cut -d' ' -f1)" = "7f68fa1c2f4c384c2a79ceeedd76f0aebb70eff5447979b878d9fe42cbb64159" ]; then
     FOLD8_RESTORE_DEX_HOME=1
@@ -2333,9 +2439,10 @@ if [ "$FOLD_CONTINUE" = 1 ] || [ "$FOLD8_TASKBAR" = 1 ] || [ "$FOLD8_RESTORE_DEX
     echo "[Pivoted Root] Fold preferences will be applied when the guest settings provider answers (/data/fold_setting.log)"
 fi
 # Samsung's Live Notifications developer setting belongs to the guest user.
-if { [ "${ONEOS_PROFILE:-}" = f8 ] && [ "${ONEOS_GUEST_FORM:-}" = fold ] ||
-     case "${ONEOS_PROFILE:-}:$(getprop ro.product.model)" in tab-*:*|*:SM-X510|*:SM-X516*) true ;; *) false ;; esac; } &&
-   grep -qx 'ro.build.PDA=S948BXXU6ZZKN' /system/build.prop 2>/dev/null; then
+# 0.5.57 (owner: "enable the hidden features in the beta like the nowbar"): every One UI 9.5 guest, not only the
+# Fold8/F8U and the Tabs. ONEOS_GUEST_NOWBAR=0 leaves it.
+if [ "${ONEOS_GUEST_NOWBAR:-1}" = 1 ] &&
+   grep -qxE 'ro.build.PDA=S948BXXU6ZZK[NU]' /system/build.prop 2>/dev/null; then
     $BB sh -c '
         key=enable_notification_nowbar_test
         self=$(readlink /proc/self/ns/mnt)
@@ -2516,7 +2623,14 @@ if [ "${ONEOS_GUEST_SAMSUNG_AUDIO:-1}" = 1 ] && [ -d /sys/devices/virtual/audio/
         if [ -f /data/oneos_audio_rt ] && grep -q '^ro.build.version.oneui=' /system/build.prop 2>/dev/null; then
             log "One UI guest: leaving Dolby and volume leveler to SoundAlive"
         else
-            for kv in g_effect_dolby_enable=1 g_effect_dolby_profile=0 g_effect_dolby_volume_leveler=7; do log "$(param $kv)"; done
+            # 0.5.59: One UI s own Dolby choice (host_dolby, read by the switch): off stays off.
+            he=$(sed -n "s/.*dolby_enable=\([0-9]*\).*/\1/p" /data/oneos_host_dolby 2>/dev/null | head -n 1)
+            hp=$(sed -n "s/.*dolby_profile=\([0-9]*\).*/\1/p" /data/oneos_host_dolby 2>/dev/null | head -n 1)
+            if [ "$he" = 0 ]; then
+                for kv in g_effect_dolby_enable=0 g_effect_dolby_profile=5; do log "$(param $kv) (One UI has Dolby off)"; done
+            else
+                for kv in g_effect_dolby_enable=1 g_effect_dolby_profile=${hp:-0} g_effect_dolby_volume_leveler=7; do log "$(param $kv)"; done
+            fi
         fi
         last=""
         while :; do
@@ -3017,6 +3131,35 @@ done
 GADBD
     chmod 755 /data/oneos_guest_adbd.sh
     ONEOS_BB="$BB" $BB sh /data/oneos_guest_adbd.sh </dev/null >/dev/null 2>&1 &
+fi
+# Charging speed (0.5.57; reports "charging is slower than One UI", owner A36 EvoX on a PPS charger, screen off):
+# Samsung's battery driver takes the screen state from /sys/class/power_supply/battery/lcd, which One UI's framework
+# writes at every screen on and off. A guest never wrote it, so the driver charged as if the screen were always on:
+# the stricter LRP temperature steps (A36: limit from 38.0 C instead of 39.0 C) held input at 1.7 A and the battery
+# at ~3.1 A, where lcd 0 gave 3.0 A and ~5.4 A on the same charger at the same temperature (A/B on the phone).
+# The guest's Notifier logs power_screen_state [0,...] going to sleep (AOD included) and [1,...] waking; one blocked
+# logcat writes the same 0/1. Back to 1 (screen on, the old state) when the reader ends. A One UI guest writes it
+# itself. ONEOS_GUEST_LCD_STATE=0 leaves the node alone.
+if [ "${ONEOS_GUEST_LCD_STATE:-1}" = 1 ] && [ -w /sys/class/power_supply/battery/lcd ] && ! grep -q '^ro.build.version.oneui=' /system/build.prop 2>/dev/null; then
+    $BB sh -c '
+        L=/sys/class/power_supply/battery/lcd
+        echo 1 > $L
+        n=0
+        while [ $n -lt 20 ]; do
+            logcat -b events -v raw -s power_screen_state -T "$(date +%s).000" 2>/dev/null |
+                while read -r l; do
+                    case "$l" in
+                        "[0,"*) echo 0 > $L ;;
+                        "[1,"*) echo 1 > $L ;;
+                    esac
+                done
+            echo 1 > $L
+            n=$((n + 1))
+            echo "$(date +%T) screen state for the battery driver: reader ended ($n), lcd 1"
+            sleep 5
+        done
+    ' </dev/null >> /data/oneos_lcd_state.log 2>&1 &
+    echo "$(date +%T) screen state for the battery driver: guest screen on/off written to battery/lcd" >> /data/oneos_lcd_state.log
 fi
 DT2W=${ONEOS_GUEST_DT2W:-1}
 # 0.5.32: not in a One UI image. Its own input service (SemInputDeviceManagerService) already writes the panel's
