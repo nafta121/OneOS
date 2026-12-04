@@ -13,7 +13,7 @@ data class CarrierInfo(
     /** `gsm.sim.operator.iso-country`, one entry per SIM slot (empty = no SIM there). */
     val simCountries: List<String> = emptyList(),
 ) {
-    val known: Boolean get() = listOf(salesCode, bootSalesCode, countryIso).any { it.isNotBlank() }
+    val known: Boolean get() = listOf(salesCode, bootSalesCode, countryIso).any { it.isNotBlank() } || simCountries.any { it.isNotBlank() }
 }
 
 /**
@@ -32,12 +32,16 @@ data class CarrierInfo(
 object CarrierRules {
     val US_VOLTE_ONLY_SALES_CODES: Set<String> = setOf("ATT", "TMB", "VZW", "USC", "AIO", "SPR", "XAA")
 
+    /** Countries with no 3G network left: guest calls there fall back to 2G only. */
+    val NO_3G_COUNTRIES: Set<String> = setOf("ID")
+
     const val ID = "gate-carrier"
 
     /** [Finding.reason]: a VoLTE-only carrier (WARN); not read (WARN); calls over 2G or 3G (INFO). */
     const val R_VOLTE_ONLY = "volte-only"
     const val R_UNKNOWN = "unknown"
     const val R_2G_3G = "2g-3g"
+    const val R_NO_3G = "no-3g"
 
     /** The owner's text for a VoLTE-only carrier; the Switch dialog shows it as the box to tick. */
     fun noCallsAck(system: String = Images.OTHER_SYSTEM): String =
@@ -46,6 +50,10 @@ object CarrierRules {
     /** The same tick when the carrier could not be read. */
     fun maybeCallsAck(system: String = Images.OTHER_SYSTEM): String =
         "I understand phone calls, including emergency calls, may not work in $system"
+
+    /** The tick where the carrier country has no 3G network left. */
+    fun no3gAck(system: String = Images.OTHER_SYSTEM): String =
+        "I understand calls in $system use 2G only here, and SMS codes may not arrive"
 
     fun from(props: Map<String, String>): CarrierInfo = CarrierInfo(
         salesCode = props["ro.csc.sales_code"].orEmpty().trim(),
@@ -64,12 +72,24 @@ object CarrierRules {
         return if (c.known) false else null
     }
 
+    /** True when the CSC country or any SIM country has no 3G network. */
+    fun no3g(c: CarrierInfo): Boolean =
+        (listOf(c.countryIso) + c.simCountries).any { it.uppercase(Locale.ROOT) in NO_3G_COUNTRIES }
+
     private fun code(c: CarrierInfo): String =
         listOf(c.salesCode, c.bootSalesCode).firstOrNull { it.isNotBlank() } ?: "unknown"
 
     /** WARN for VoLTE-only or unknown, INFO otherwise, for [system]; see [ackText] for the tick. */
     fun finding(c: CarrierInfo?, system: String = Images.OTHER_SYSTEM): Finding {
         val sys = Sentence.start(system)
+        if (c != null && no3g(c)) {
+            return Finding(
+                ID, Level.WARN, "Calls use 2G only here",
+                "$sys cannot use One UI's VoLTE, and this carrier country has no 3G network left, so calls in $system " +
+                    "use 2G only (carrier ${code(c)}). SMS one-time codes may not arrive. Volume Up+Down returns to One UI.",
+                R_NO_3G,
+            )
+        }
         return when (if (c == null) null else voLteOnly(c)) {
             true -> Finding(
                 ID, Level.WARN, "No phone calls on this carrier",
@@ -93,9 +113,12 @@ object CarrierRules {
     }
 
     /** The text the user must tick before switching to [system]; null = no tick needed. */
-    fun ackText(c: CarrierInfo?, system: String = Images.OTHER_SYSTEM): String? = when (if (c == null) null else voLteOnly(c)) {
-        true -> noCallsAck(system)
-        null -> maybeCallsAck(system)
-        false -> null
+    fun ackText(c: CarrierInfo?, system: String = Images.OTHER_SYSTEM): String? = when {
+        c != null && no3g(c) -> no3gAck(system)
+        else -> when (if (c == null) null else voLteOnly(c)) {
+            true -> noCallsAck(system)
+            null -> maybeCallsAck(system)
+            false -> null
+        }
     }
 }
