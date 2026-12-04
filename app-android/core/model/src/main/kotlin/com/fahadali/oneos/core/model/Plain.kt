@@ -259,6 +259,7 @@ object Plain {
             }
             SwitchGates.ID_CARRIER, CompatEvaluator.ID_CARRIER -> when (r) {
                 CarrierRules.R_VOLTE_ONLY -> m("No phone calls in $system", CarrierRules.noCallsAck(system), FixAction.ACKNOWLEDGE)
+                CarrierRules.R_NO_3G -> m("Calls use 2G only here", CarrierRules.no3gAck(system), FixAction.ACKNOWLEDGE)
                 CarrierRules.R_UNKNOWN -> m("Phone calls may not work", CarrierRules.maybeCallsAck(system), FixAction.ACKNOWLEDGE)
                 else -> m("Calls use 2G or 3G", "Calls in $system use 2G or 3G.", FixAction.NONE)
             }
