@@ -238,6 +238,9 @@ object Profiles {
     /** Tester builds: One UI 9.5 on a One UI 8 phone, with the image's own modules One UI 8 cannot lend ([PackageSets.ONEUI95_A16]). */
     private val ONEUI95_A16_CHOICE = ImageChoice(Images.ID_ONEUI95, PackageSets.ID_ONEUI95_A16, tested = true)
 
+    /** Profiles with One UI 9.5-on-A16 start evidence; other added pairs stay untested until their own session evidence exists. */
+    private val ONEUI95_A16_TESTED_PROFILES: Set<String> = setOf(ID_S_ULTRA_8450, ID_S_ULTRA_9925)
+
     /**
      * HyperOS (0.4.31, owner: "Allow all users to try"), made for the Z Fold8 Ultra
      * and Z Fold8: on every phone, last, after Infinity-X. One set everywhere; on a
@@ -1543,12 +1546,15 @@ object Profiles {
                 if (it.imageId == Images.ID_ONEUI95 && it.packageSetId == PackageSets.ID_ONEUI95) it.copy(packageSetId = PackageSets.ID_ONEUI95_A16) else it
             })
             p.choices.any { it.imageId == Images.ID_ONEUI95 } -> p
-            else -> p.copy(choices = p.choices + ONEUI95_A16_CHOICE)
+            else -> p.copy(choices = p.choices + ONEUI95_A16_CHOICE.copy(tested = p.id in ONEUI95_A16_TESTED_PROFILES))
         }
     }
 
     /** ColorOS 17 Find X9 Ultra IN on One UI 8 (0.5.51) with its One UI 8 set; stable from 0.5.57 (booted on both S22 Ultras, coloros22test11-13). */
     private val X9U_IN_1105_A16_CHOICE = ImageChoice(Images.ID_FIND_X9U_IN_1105, PackageSets.ID_X9U_IN_1105_A16, tested = true)
+
+    /** Profiles with ColorOS 17-on-A16 start evidence (both S22 Ultras); other S22 variants stay untested. */
+    private val COLOROS_A16_TESTED_PROFILES: Set<String> = setOf(ID_S_ULTRA_8450, ID_S_ULTRA_9925)
 
     /** The S22s held on One UI 8 that get ColorOS 17 with its One UI 8 set (root's COLOROS_A16_PROFILES). */
     val COLOROS_A16_PROFILES: Set<String> = setOf(ID_S_9925, ID_S_8450, ID_S_PLUS_9925, ID_S_PLUS_8450, ID_S_ULTRA_9925, ID_S_ULTRA_8450, ID_S_ULTRA_8450_JP, ID_S_8450_JP, ID_S_8450_DCM, ID_S_ULTRA_8450_DCM)
@@ -1562,11 +1568,11 @@ object Profiles {
         if (!p.enabled || p.id !in COLOROS_A16_PROFILES || p.choices.any { it.imageId == Images.ID_FIND_X9U_IN_1105 }) p
         else {
             val at = p.choices.indexOfFirst { it.imageId == Images.ID_ONEUI95 }.let { if (it < 0) p.choices.size else it + 1 }
-            p.copy(choices = p.choices.subList(0, at) + X9U_IN_1105_A16_CHOICE + p.choices.subList(at, p.choices.size))
+            p.copy(choices = p.choices.subList(0, at) + X9U_IN_1105_A16_CHOICE.copy(tested = p.id in COLOROS_A16_TESTED_PROFILES) + p.choices.subList(at, p.choices.size))
         }
     }
 
-    /** Nothing OS 5 (Asteroids) on One UI 8 (0.5.59, pull request #416 by ItsJustJoshDev) with its One UI 8 set; tested on the S22 S901E only. */
+    /** Nothing OS 5 (Asteroids) on One UI 8 (0.5.59, pull request #416 by ItsJustJoshDev) with its One UI 8 set; started on the S22 S901E, camera and telephony evidence pending, so untested. */
     private val NOTHING_A_A16_CHOICE = ImageChoice(Images.ID_NOTHING_ASTEROIDS, PackageSets.ID_NOTHING_A_A16, tested = false)
 
     /**
