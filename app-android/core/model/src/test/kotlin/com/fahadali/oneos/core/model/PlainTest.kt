@@ -49,7 +49,7 @@ class PlainTest {
         add(SwitchGates.ID_SCREEN_LOCK, Level.BLOCK, ScreenLockRule.R_SET, ScreenLockRule.R_UNKNOWN)
         add(SwitchGates.ID_SCREEN_LOCK, Level.WARN, ScreenLockRule.R_SET, ScreenLockRule.R_UNKNOWN, ScreenLockRule.R_SET_ALLOWED)
         add(SwitchGates.ID_BATTERY, Level.BLOCK, SwitchGates.R_BATTERY_NOT_READ, SwitchGates.R_BATTERY_LOW, SwitchGates.R_BATTERY_HOT)
-        add(SwitchGates.ID_CARRIER, Level.WARN, CarrierRules.R_VOLTE_ONLY, CarrierRules.R_UNKNOWN)
+        add(SwitchGates.ID_CARRIER, Level.WARN, CarrierRules.R_VOLTE_ONLY, CarrierRules.R_UNKNOWN, CarrierRules.R_NO_3G)
         add(SwitchGates.ID_CARRIER, Level.INFO, CarrierRules.R_2G_3G)
         add(CpuRules.ID_MISSING, Level.WARN, CpuRules.R_MISSING)
         add(CpuRules.ID_APP_FEATURES, Level.WARN, CpuRules.R_APP_FEATURES)
@@ -144,6 +144,9 @@ class PlainTest {
         val calls = Plain.of(Finding(SwitchGates.ID_CARRIER, Level.WARN, "", "", CarrierRules.R_VOLTE_ONLY), pixel, Profiles.F8U)
         assertEquals(FixAction.ACKNOWLEDGE, calls.action)
         assertEquals(CarrierRules.noCallsAck("Pixel 11 Fold"), calls.line)
+        val no3g = Plain.of(Finding(SwitchGates.ID_CARRIER, Level.WARN, "", "", CarrierRules.R_NO_3G), pixel, Profiles.F8U)
+        assertEquals(FixAction.ACKNOWLEDGE, no3g.action)
+        assertEquals(CarrierRules.no3gAck("Pixel 11 Fold"), no3g.line)
     }
 
     /** The gates themselves, on the four phones and every way they can refuse: each BLOCK and WARN has a reason Plain knows. */
