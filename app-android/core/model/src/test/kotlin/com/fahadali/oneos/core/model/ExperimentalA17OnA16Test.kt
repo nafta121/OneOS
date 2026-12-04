@@ -74,13 +74,15 @@ class ExperimentalA17OnA16Test {
                 // 0.5.41: a Galaxy Tab keeps its one tablet system.
                 assertSame(stable.id, stable, test)
             } else {
-                assertEquals(stable.id, stable.choices + ImageChoice(Images.ID_ONEUI95, PackageSets.ID_ONEUI95_A16, tested = true), test.choices)
+                assertEquals(stable.id, stable.choices + ImageChoice(Images.ID_ONEUI95, PackageSets.ID_ONEUI95_A16, tested = stable.id == Profiles.S_ULTRA_8450.id || stable.id == Profiles.S_ULTRA_9925.id), test.choices)
             }
         }
         assertTrue(tester.filter { it.enabled && it.id !in Profiles.TABLETS.map { t -> t.id } }.all { it.choice(Images.ID_ONEUI95) != null })
         val added = tester.filter { it !in Profiles.TABLETS && Profiles.byId(it.id, Profiles.STABLE)!!.choice(Images.ID_ONEUI95) == null }.map { it.id }.toSet()
         assertEquals(PackageSets.ID_ONEUI95_A16, tester.first { it.id == Profiles.A35.id }.choice(Images.ID_ONEUI95)!!.packageSetId)
         assertTrue(added.containsAll(setOf(Profiles.S_ULTRA_8450.id, Profiles.S_ULTRA_9925.id, Profiles.A06.id, Profiles.A07_5G.id)))
+        assertTrue(tester.first { it.id == Profiles.S_ULTRA_8450.id }.choice(Images.ID_ONEUI95)!!.tested)
+        assertFalse(tester.first { it.id == Profiles.S_8450.id }.choice(Images.ID_ONEUI95)!!.tested)
         // Exactly the phones whose only system is OxygenOS 16 (One UI 8 only).
         assertEquals(Profiles.STABLE.filter { p -> p.choices.all { it.imageId == Images.ID_OXYGEN16 } }.map { it.id }.toSet(), added)
     }
@@ -124,6 +126,7 @@ class ExperimentalA17OnA16Test {
             assertEquals(Level.OK, r.find(SwitchGates.ID_IMAGE)!!.level)
         }
         assertTrue(choice.tested)
+        assertFalse(cos.first { it.id == Profiles.S_8450.id }.choice(Images.ID_FIND_X9U_IN_1105)!!.tested)
     }
 
     /**
