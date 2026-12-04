@@ -80,6 +80,21 @@ class CarrierTest {
     }
 
     @Test
+    fun no3gCountriesWarn() {
+        val id = CarrierInfo("XID", "XID", "ID", listOf("id", ""))
+        assertTrue(CarrierRules.no3g(id))
+        assertEquals(false, CarrierRules.voLteOnly(id))
+        assertEquals(Level.WARN, CarrierRules.finding(id).level)
+        assertEquals(CarrierRules.R_NO_3G, CarrierRules.finding(id).reason)
+        assertEquals(CarrierRules.no3gAck(), CarrierRules.ackText(id))
+
+        val simOnly = CarrierInfo(simCountries = listOf("id"))
+        assertTrue(simOnly.known)
+        assertTrue(CarrierRules.no3g(simOnly))
+        assertEquals(CarrierRules.R_NO_3G, CarrierRules.finding(simOnly).reason)
+    }
+
+    @Test
     fun deviceReportWarnsOnlyForVoLteOnly() {
         assertEquals(Level.WARN, CompatEvaluator.evaluate(Bundles.S26U.facts).find(CompatEvaluator.ID_CARRIER)?.level)
         assertNull(CompatEvaluator.evaluate(Bundles.F8U.facts).find(CompatEvaluator.ID_CARRIER))
