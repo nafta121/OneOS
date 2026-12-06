@@ -1604,11 +1604,12 @@ NEED_SB=0
 SB_HIDE_EQ=0
 HSB_VER=""
 if grep -q '^ro.build.version.oneui=' "$ROOTFS/system/build.prop" 2>/dev/null; then
-    if [ "$TAB_S9_FE_HOST" = 1 ] && [ "${ONEOS_ONEUI_HOST_VKMANAGER:-1}" = 1 ] &&
+    if [ "${ONEOS_ONEUI_HOST_VKMANAGER:-1}" = 1 ] &&
        [ -f "$ROOTFS/system/lib64/libvkmanager.so" ] && [ -f /system/lib64/libvkmanager.so ] &&
        [ -f /system/lib64/vendor.samsung.hardware.security.vaultkeeper@2.0.so ] &&
        grep -q 'ISehVaultKeeper/default' "$ROOTFS/system/lib64/libvkmanager.so" 2>/dev/null &&
-       grep -q 'vaultkeeper@2\.0' /system/lib64/libvkmanager.so 2>/dev/null; then
+       grep -q 'vaultkeeper@2\.0' /system/lib64/libvkmanager.so 2>/dev/null &&
+       ! $BB timeout 5 service check vendor.samsung.hardware.security.vaultkeeper.ISehVaultKeeper/default 2>/dev/null | grep -q ': found'; then
         NEED_VK=1
     fi
     if [ "${ONEOS_ONEUI_HOST_SOUNDBOOSTER:-1}" = 1 ] &&
@@ -8529,7 +8530,7 @@ fi
 VKM="$ROOTFS/system/lib64/libvkmanager.so"
 VKS="$STAGE/libvkmanager.session.so"
 rm -f "$VKS"
-if [ -f "$VKM" ] && grep -q '^ro.build.version.oneui=' "$ROOTFS/system/build.prop" 2>/dev/null && [ "${ONEOS_GUEST_VK_NOWAIT:-1}" = 1 ]; then
+if [ "$VK_HIDL_OV" != 1 ] && [ -f "$VKM" ] && grep -q '^ro.build.version.oneui=' "$ROOTFS/system/build.prop" 2>/dev/null && [ "${ONEOS_GUEST_VK_NOWAIT:-1}" = 1 ]; then
     # 0.5.38: on One UI 8 only a running one counts. The S22 Ultra (Snapdragon) declares it in its vendor
     # manifest but runs none: test13 68d44d68 left the library alone on the declaration, and Bluetooth stayed at
     # BLE_TURNING_ON (450 "Waited one second for ...ISehVaultKeeper/default" from com.android.bluetooth). One UI 9

@@ -240,8 +240,19 @@ fi
 # video encoders after every other one in this namespace only, so MediaCodecList offers the
 # phone's hardware encoders first; the software ones stay for anything only they can do.
 # Only where the phone's own lists name a hardware Exynos or Qualcomm (QTI) video encoder. ONEOS_GUEST_SW_VENC=keep: as is.
-VPERF=/vendor/etc/media_codecs_performance.xml
-if [ "${ONEOS_GUEST_SW_VENC:-last}" != keep ] && [ -f "$VPERF" ] && grep -q '</MediaCodecs>' "$VPERF" && \
+VPERF=''
+_vp_var=$(getprop ro.media.xml_variant.codecs_performance 2>/dev/null)
+case "$_vp_var" in *[!a-zA-Z0-9_.-]*) _vp_var='' ;; ''|_*) ;; *) _vp_var="_$_vp_var" ;; esac
+_vp_plat=$(getprop ro.board.platform 2>/dev/null)
+case "$_vp_plat" in *[!a-zA-Z0-9_.-]*) _vp_plat='' ;; esac
+for _vp in \
+    "/vendor/etc/media_codecs_performance${_vp_var}.xml" \
+    "/vendor/etc/media_codecs_performance.xml" \
+    ${_vp_plat:+"/vendor/etc/media_codecs_performance_${_vp_plat}.xml"} \
+    ${_vp_plat:+"/vendor/etc/media_codecs_performance_${_vp_plat}_vendor.xml"}; do
+    [ -f "$_vp" ] && grep -q '</MediaCodecs>' "$_vp" && { VPERF="$_vp"; break; }
+done
+if [ "${ONEOS_GUEST_SW_VENC:-last}" != keep ] && [ -n "$VPERF" ] && \
    cat /vendor/etc/media_codecs*.xml 2>/dev/null | grep -qE 'name="c2\.(exynos|qti)\.(h264|avc|hevc|h265)\.encoder"'; then
     VADD=''
     for c in avc:video/avc hevc:video/hevc; do
@@ -253,7 +264,7 @@ if [ "${ONEOS_GUEST_SW_VENC:-last}" != keep ] && [ -f "$VPERF" ] && grep -q '</M
         chmod 644 /data/oneos_media_codecs_performance.xml
         chcon u:object_r:vendor_configs_file:s0 /data/oneos_media_codecs_performance.xml 2>/dev/null
         $BB mount --bind /data/oneos_media_codecs_performance.xml "$VPERF" && \
-            echo "[Pivoted Root] Video encoders: the guest's software AVC/HEVC encoders ranked after the phone's hardware ones"
+            echo "[Pivoted Root] Video encoders: the guest's software AVC/HEVC encoders ranked after the phone's hardware ones ($VPERF)"
     else
         echo "[Pivoted Root] Video encoders: $VPERF not rewritten, left as it is"
     fi

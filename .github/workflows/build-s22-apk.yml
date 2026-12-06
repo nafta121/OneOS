@@ -1,4 +1,4 @@
-name: Build & Release Galaxy S22 (One UI 8.0) Unified APK (v0.5.60)
+name: Build & Release Galaxy S22 (One UI 8.0) Unified APK (v0.5.61)
 
 on:
   push:
@@ -35,7 +35,7 @@ jobs:
           yes | "$SDKM" --licenses >/dev/null 2>&1 || true
           "$SDKM" --install "platforms;android-37.0" "build-tools;36.0.0"
 
-      - name: Run S22 One UI 8.0 (v0.5.60 Wave 1+2+3) & upstream regression tests
+      - name: Run S22 One UI 8.0 (v0.5.61 Wave 1+2+3) & upstream regression tests
         run: |
           sh -n switcher/assets/guest_prepare.sh switcher/assets/guest_camera_a16.sh switcher/assets/guest_net_fix.sh switcher/assets/guest_app_storage_loop.sh switcher/assets/oneos_switch.sh switcher/assets/guest_start.sh switcher/assets/guest_props.sh switcher/assets/return_to_oneui.sh switcher/assets/fold8_coloros.sh scripts/patch-camera-native.sh
           python3 scripts/test-s22-v0560-kernel510-camera.py
@@ -61,7 +61,7 @@ jobs:
           GH_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: sh scripts/build-guest-manager.sh --debug
 
-      - name: Run Gradle tests & assemble OneOS 0.5.60 S22 Unified APK
+      - name: Run Gradle tests & assemble OneOS 0.5.61 S22 Unified APK
         env:
           GH_PACKAGES_USER: ${{ github.actor }}
           GH_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -82,7 +82,7 @@ jobs:
           mkdir -p dist
           APK=$(find app-android/app/build/outputs/apk/full/debug -maxdepth 1 -name '*.apk' | head -n 1)
           test -f "$APK"
-          OUT="dist/OneOS-0.5.60-s22unified-debug.apk"
+          OUT="dist/OneOS-0.5.61-s22unified-debug.apk"
           cp "$APK" "$OUT"
           (cd dist && sha256sum "$(basename "$OUT")" > "$(basename "$OUT").sha256")
           ls -lh dist/
@@ -90,7 +90,7 @@ jobs:
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OneOS-0.5.60-s22unified-debug
+          name: OneOS-0.5.61-s22unified-debug
           path: dist/*
 
       - name: Attach APK to GitHub Release
@@ -103,10 +103,10 @@ jobs:
           fi
           if [ -n "$TAG" ]; then
             if gh release view "$TAG" >/dev/null 2>&1; then
-              gh release upload "$TAG" dist/OneOS-0.5.60-s22unified-debug.apk dist/OneOS-0.5.60-s22unified-debug.apk.sha256 --clobber
+              gh release upload "$TAG" dist/OneOS-0.5.61-s22unified-debug.apk dist/OneOS-0.5.61-s22unified-debug.apk.sha256 --clobber
             else
-              gh release create "$TAG" dist/OneOS-0.5.60-s22unified-debug.apk dist/OneOS-0.5.60-s22unified-debug.apk.sha256 \
-                --title "OneOS 0.5.60 — Galaxy S22 (One UI 8.0) Unified Build Wave 1+2+3 ($TAG)" \
+              gh release create "$TAG" dist/OneOS-0.5.61-s22unified-debug.apk dist/OneOS-0.5.61-s22unified-debug.apk.sha256 \
+                --title "OneOS 0.5.61 — Galaxy S22 (One UI 8.0) Unified Build Wave 1+2+3 ($TAG)" \
                 --generate-notes
             fi
           fi

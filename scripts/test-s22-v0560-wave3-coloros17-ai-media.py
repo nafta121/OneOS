@@ -56,6 +56,36 @@ class Wave3ColorOs17AiMediaTests(unittest.TestCase):
         self.assertIn('c2.android.avc.encoder" type="video/avc" update="true" rank="4096"', r.stdout)
         self.assertIn('c2.android.hevc.encoder" type="video/hevc" update="true" rank="4096"', r.stdout)
         self.assertTrue(r.stdout.strip().endswith('</MediaCodecs>'))
+        # Live shell test of per-platform VPERF resolution (e.g. SM8450 taro: media_codecs_performance_taro.xml)
+        start = self.gs.index("VPERF=''\n")
+        end = self.gs.index('if [ "${ONEOS_GUEST_SW_VENC:-last}" != keep ]', start)
+        snippet = self.gs[start:end]
+        with tempfile.TemporaryDirectory() as td:
+            vetc = Path(td) / 'vendor/etc'
+            vetc.mkdir(parents=True)
+            rewritten = snippet.replace('/vendor/etc', str(vetc))
+            cases = [
+                (['media_codecs_performance.xml'], '', 'exynos', 'media_codecs_performance.xml'),
+                (['media_codecs_performance_taro.xml', 'media_codecs_performance_taro_vendor.xml'], '_taro_vendor', 'taro', 'media_codecs_performance_taro_vendor.xml'),
+                (['media_codecs_performance_taro.xml', 'media_codecs_performance_taro_vendor.xml'], 'taro', 'taro', 'media_codecs_performance_taro.xml'),
+                (['media_codecs_performance_taro.xml', 'media_codecs_performance_taro_vendor.xml'], '', 'taro', 'media_codecs_performance_taro.xml'),
+                (['media_codecs_performance_taro_vendor.xml'], '', 'taro', 'media_codecs_performance_taro_vendor.xml'),
+                (['media_codecs_performance_taro.xml'], '../../etc/passwd', 'taro', 'media_codecs_performance_taro.xml'),
+            ]
+            for files, var_prop, plat_prop, expected in cases:
+                for old in vetc.glob('*.xml'):
+                    old.unlink()
+                for fn in files:
+                    (vetc / fn).write_text('<MediaCodecs></MediaCodecs>\n')
+                script = (
+                    f'getprop() {{ case "$1" in '
+                    f'ro.media.xml_variant.codecs_performance) printf "%s" "{var_prop}" ;; '
+                    f'ro.board.platform) printf "%s" "{plat_prop}" ;; esac; }}\n'
+                    f'{rewritten}\nprintf "%s" "$VPERF"\n'
+                )
+                res = subprocess.run(['sh', '-c', script], capture_output=True, text=True)
+                self.assertEqual(0, res.returncode, res.stderr)
+                self.assertEqual(str(vetc / expected), res.stdout, f'case {(files, var_prop, plat_prop)}')
 
     def test_coloros17_props_generalized_and_alv_scaled(self):
         self.assertIn('if grep -q \'"image": "coloros17-\' "$STAGE/.oneos_stage"; then', self.pr)

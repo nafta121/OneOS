@@ -40,11 +40,20 @@ class Wave1Wave2Tests(unittest.TestCase):
 
     def test_soundbooster_generalized_and_kernel510_fallback(self):
         self.assertIn("if grep -q '^ro.build.version.oneui=' \"$ROOTFS/system/build.prop\" 2>/dev/null; then", self.gp)
-        self.assertIn('if [ "$TAB_S9_FE_HOST" = 1 ] && [ "${ONEOS_ONEUI_HOST_VKMANAGER:-1}" = 1 ]', self.gp)
+        self.assertIn('if [ "${ONEOS_ONEUI_HOST_VKMANAGER:-1}" = 1 ] &&', self.gp)
+        self.assertNotIn('[ "$TAB_S9_FE_HOST" = 1 ] && [ "${ONEOS_ONEUI_HOST_VKMANAGER:-1}" = 1 ]', self.gp)
+        self.assertIn('! $BB timeout 5 service check vendor.samsung.hardware.security.vaultkeeper.ISehVaultKeeper/default 2>/dev/null | grep -q \': found\'', self.gp)
+        self.assertIn('if [ "$VK_HIDL_OV" != 1 ] && [ -f "$VKM" ] &&', self.gp)
         self.assertIn('VKF="$STAGE/vk_lib64_farm"', self.gp)
         self.assertIn('if farm_dir "$ROOTFS/system/lib64" "$VKF" $vk_extra; then', self.gp)
         self.assertIn('rm -f "$VKF/farm/libsoundboostereq_legacy.so"', self.gp)
         self.assertIn('unfarm_dir "$ROOTFS/system/lib64" "$VKF"', self.gp)
+        # HOST_TAB_S9_FE must be defined once outside the background display-reads subshell.
+        self.assertEqual(1, self.sw.count('HOST_TAB_S9_FE=0'))
+        self.assertLess(
+            self.sw.index('HOST_TAB_S9_FE=0'),
+            self.sw.index('\n(\n# cut_after <text> <marker> <end>:'),
+        )
 
     def test_oxygenos_opluscamera_hidden_by_default(self):
         self.assertIn('GUEST_OXYGEN_IMG=0', self.gp)

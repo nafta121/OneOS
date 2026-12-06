@@ -540,6 +540,10 @@ echo "Host state recorded: $(wc -l < "$STAGE/host_state.before") entries"
 # guest, but not before the rest of the preflight. One dumpsys in here has
 # blocked for 10 s on this phone (see the probes), and nothing below needs the
 # result, so the wait is just before [1/6].
+# The Galaxy Tab S9 FE (pull request #371): defined before the display-reads subshell so both the
+# subshell and the parent shell (UI activator) read the same value.
+HOST_TAB_S9_FE=0
+case "${ONEOS_PROFILE:-}:$(getprop ro.product.model)" in tab-s9-fe:*|tab-s9-fe-5g:*|*:SM-X51*) HOST_TAB_S9_FE=1 ;; esac
 (
 # cut_after <text> <marker> <end>: R = what follows the first <marker> in <text>, up to
 # the first <end>; nothing when the text has no such marker. (A bare ${text#*marker}
@@ -700,10 +704,6 @@ fi
 # (the statusBars inset at One UI's resolution, scaled to the panel's like the
 # hole), from a phone with one default-capable internal display only (a fold's
 # two panels are left alone).
-# The Galaxy Tab S9 FE (pull request #371): what its support adds beyond the Wi-Fi-only telephony and the SM-X51*
-# model cases runs only here.
-HOST_TAB_S9_FE=0
-case "${ONEOS_PROFILE:-}:$(getprop ro.product.model)" in tab-s9-fe:*|tab-s9-fe-5g:*|*:SM-X51*) HOST_TAB_S9_FE=1 ;; esac
 rm -f "$STAGE/host_statusbar" "$STAGE/host_no_cutout"
 if [ "$(printf '%s\n' "$HLINE" | grep -c .)" = 1 ]; then
     cut_after "$HLINE" 'cutoutSpec={' '}'; HCS=$R
@@ -5731,7 +5731,7 @@ if [ "$RETURN_MAX" -gt 0 ]; then
                         # Video encoders as the guest sees them (11-20 report 193e52c2, A56 on Nothing OS: video
                         # recording still used the guest's software AVC encoder, which crashed, with the software
                         # ones ranked last; the phone's Codec2 store answered 'createComponent -- transaction failed').
-                        { timeout 10 $BB nsenter -t \$SFP -m /system/bin/sh -c 'service list 2>&1 | grep -iE c2\|codec; ls -lZ /vendor/etc/media_codecs*.xml; grep -hoE name=.c2[.][a-z0-9_.]*encoder. /vendor/etc/media_codecs*.xml | sort -u; grep -h encoder /vendor/etc/media_codecs_performance.xml | head -n 30; grep media_codecs /proc/self/mountinfo; ls /dev | grep -iE ^video\|mfc\|mscl'
+                        { timeout 10 $BB nsenter -t \$SFP -m /system/bin/sh -c 'service list 2>&1 | grep -iE c2\|codec; echo variant=\$(getprop ro.media.xml_variant.codecs_performance) platform=\$(getprop ro.board.platform); ls -lZ /vendor/etc/media_codecs*.xml; grep -hoE name=.c2[.][a-z0-9_.]*encoder. /vendor/etc/media_codecs*.xml | sort -u; grep -H encoder /vendor/etc/media_codecs_performance.xml /vendor/etc/media_codecs_performance_\$(getprop ro.board.platform)*.xml 2>/dev/null | head -n 30; grep media_codecs /proc/self/mountinfo; ls /dev | grep -iE ^video\|mfc\|mscl'
                           echo; ps -A -o PID,LABEL,NAME 2>/dev/null | grep -iE 'c2|codec|media'
                         } > \$D/codecs.txt 2>&1
                         # WebView and the zygote sockets (S24 Ultra, IN build, session 77e7789e: the
