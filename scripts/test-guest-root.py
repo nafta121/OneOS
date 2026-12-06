@@ -107,5 +107,37 @@ class SystemUidListTest(unittest.TestCase):
             self.assertEqual(['android 1000 0','com.android.shell 2000 1','com.low 9999 0','com.normal 10001 0'],rows)
 
 
+class EditGrantRecoveryTest(unittest.TestCase):
+    def test_daemon_unlinks_stale_grants_new_and_edit_grant_recovers(self):
+        self.assertIn('unlink(SOCK);unlink(GRANTS ".new");', SOURCE)
+        with tempfile.TemporaryDirectory(prefix="oneos-grant-test-") as td:
+            w = Path(td)
+            packages = w / 'packages.list'
+            grants = w / 'grants'
+            packages.write_text('com.example.app 10123\n')
+            (w / 'grants.new').write_text('stale crash leftover\n')
+            code = (
+                '#define _GNU_SOURCE\n'
+                '#include <fcntl.h>\n#include <stdio.h>\n#include <string.h>\n#include <unistd.h>\n'
+                f'#define PACKAGES "{packages}"\n#define GRANTS "{grants}"\n'
+                + function('safe_package') + '\n'
+                + function('package_uid') + '\n'
+                + function('edit_grant') + '\n'
+                + 'int main(void) {\n'
+                + '  if (edit_grant("com.example.app", 1) == 0) return 10;\n'
+                + '  unlink(GRANTS ".new");\n'
+                + '  if (edit_grant("com.example.app", 1) != 0) return 11;\n'
+                + '  if (edit_grant("com.example.app", 0) != 0) return 12;\n'
+                + '  return 0;\n}\n'
+            )
+            src = w / 'grant_test.c'
+            binary = w / 'grant_test'
+            src.write_text(code)
+            subprocess.run(['cc', '-O2', '-Wall', '-Wextra', '-Werror', str(src), '-o', str(binary)], check=True)
+            res = subprocess.run([str(binary)], capture_output=True, text=True)
+            self.assertEqual(0, res.returncode, res.stderr)
+            self.assertEqual('', grants.read_text())
+
+
 if __name__ == "__main__":
     unittest.main()

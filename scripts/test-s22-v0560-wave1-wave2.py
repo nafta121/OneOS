@@ -26,7 +26,15 @@ class Wave1Wave2Tests(unittest.TestCase):
         cls.rt = RETURN_TO_ONEUI.read_text()
 
     def test_shell_syntax_all_modified_scripts(self):
-        for p in (GUEST_PREPARE, ONEOS_SWITCH, RETURN_TO_ONEUI):
+        for p in (
+            GUEST_PREPARE,
+            ONEOS_SWITCH,
+            RETURN_TO_ONEUI,
+            ROOT / 'switcher/assets/fold8_coloros.sh',
+            ROOT / 'switcher/assets/guest_camera_a16.sh',
+            ROOT / 'switcher/assets/guest_net_fix.sh',
+            ROOT / 'switcher/assets/guest_app_storage_loop.sh',
+        ):
             r = subprocess.run(['sh', '-n', str(p)], capture_output=True, text=True)
             self.assertEqual(0, r.returncode, f'{p.name}: {r.stderr}')
 
@@ -36,6 +44,7 @@ class Wave1Wave2Tests(unittest.TestCase):
         self.assertIn('VKF="$STAGE/vk_lib64_farm"', self.gp)
         self.assertIn('if farm_dir "$ROOTFS/system/lib64" "$VKF" $vk_extra; then', self.gp)
         self.assertIn('rm -f "$VKF/farm/libsoundboostereq_legacy.so"', self.gp)
+        self.assertIn('unfarm_dir "$ROOTFS/system/lib64" "$VKF"', self.gp)
 
     def test_oxygenos_opluscamera_hidden_by_default(self):
         self.assertIn('GUEST_OXYGEN_IMG=0', self.gp)
@@ -60,6 +69,12 @@ class Wave1Wave2Tests(unittest.TestCase):
         self.assertIn('pidof dex2oat64 >/dev/null 2>&1 && warm=0', self.sw)
         self.assertIn('sleep 30', self.sw)
         self.assertIn('sleep 20', self.sw)
+        # GPU-only throttling works even when skin reading is empty, and first=0 runs outside HEAT_CAP=1.
+        self.assertIn('if [ $HEAT_CAP = 1 ] && { [ -n \\"\\$sk\\" ] || [ \\"\\$gt\\" -gt 0 ]; }; then', self.sw)
+        self.assertIn('[ -n \\"\\$sk\\" ] || [ \\"\\$gt\\" -gt 0 ] && first=0', self.sw)
+        # GPU frequency table is delegated to fold8_coloros.sh (single source of truth).
+        self.assertIn('fold8_coloros.sh gpu-freqs', self.sw)
+        self.assertIn('fold8_coloros.sh gpu-max', self.sw)
         # Must compute GPU ceiling in awk (never 32-bit mksh $((gpu_top * gpct / 100))).
         self.assertIn("awk -v top=\\\"\\$gpu_top\\\" -v p=\\\"\\$gpct\\\" 'BEGIN{max=top*p/100}", self.sw)
         self.assertNotIn('gpu_top * gpct', self.sw)
@@ -80,28 +95,36 @@ class Wave1Wave2Tests(unittest.TestCase):
             self.assertEqual(want, r.stdout.strip())
 
     def test_gpu_and_skin_thermal_hysteresis_awk(self):
-        awk_prog = (
-            'BEGIN { t[1] = 45; t[2] = 47; t[3] = 50; u[1] = 70000; u[2] = 75000; u[3] = 80000; '
-            'while (l < 3 && (s >= t[l + 1] || (g > 0 && g >= u[l + 1]))) l++; '
-            'while (l > 0 && s < t[l] - 2 && (g <= 0 || g < u[l] - 5000)) l--; print l }'
-        )
+        # Extract the exact awk program from oneos_switch.sh (unescaping the enclosing double quotes).
+        marker = "new=\\$(awk -v s=\\\"\\$sk\\\" -v seen=\\\"\\$seen_sk\\\" -v g=\\\"\\$gt\\\" -v l=\\$lvl '"
+        start = self.sw.index(marker) + len(marker)
+        end = self.sw.index("')", start)
+        awk_prog = self.sw[start:end].replace('\\"', '"')
         cases = [
-            ('38', '65000', '0', '0'),
-            ('40', '71000', '0', '1'),  # GPU trips level 1 even when skin is cool
-            ('40', '68000', '1', '1'),  # Hysteresis holds level 1 until GPU < 65000
-            ('40', '64000', '1', '0'),  # Drops back to 0 when both skin < 43 and GPU < 65000
-            ('50.5', '0', '0', '3'),    # Skin trips level 3 even without GPU sensor
-            ('48.5', '0', '3', '3'),    # Hysteresis holds level 3 until skin < 48
-            ('47.5', '0', '3', '2'),    # Drops to 2 when skin < 48
+            ('38', '1', '65000', '0', '0'),
+            ('40', '1', '71000', '0', '1'),   # GPU trips level 1 even when skin is cool
+            ('40', '1', '68000', '1', '1'),   # Hysteresis holds level 1 until GPU < 65000
+            ('40', '1', '64000', '1', '0'),   # Drops back to 0 when both skin < 43 and GPU < 65000
+            ('50.5', '1', '0', '0', '3'),     # Skin trips level 3 even without GPU sensor
+            ('48.5', '1', '0', '3', '3'),     # Hysteresis holds level 3 until skin < 48
+            ('47.5', '1', '0', '3', '2'),     # Drops to 2 when skin < 48
+            ('', '0', '76000', '0', '2'),     # GPU-only host (empty skin): trips level 2
+            ('', '0', '64000', '2', '0'),     # GPU-only host: releases once GPU cools below 65000
+            ('', '1', '55000', '2', '2'),     # Transient missing skin after seen_sk=1 holds level 2
+            ('', '1', '81000', '2', '3'),     # Transient missing skin still escalates on hot GPU
         ]
-        for s, g, l, want in cases:
-            r = subprocess.run(['awk', '-v', f's={s}', '-v', f'g={g}', '-v', f'l={l}', awk_prog], capture_output=True, text=True)
+        for s, seen, g, l, want in cases:
+            r = subprocess.run(
+                ['awk', '-v', f's={s}', '-v', f'seen={seen}', '-v', f'g={g}', '-v', f'l={l}', awk_prog],
+                capture_output=True, text=True,
+            )
             self.assertEqual(0, r.returncode, r.stderr)
-            self.assertEqual(want, r.stdout.strip(), f's={s} g={g} l={l}')
+            self.assertEqual(want, r.stdout.strip(), f's={s!r} seen={seen} g={g} l={l}')
 
     def test_return_to_oneui_gpu_restore_and_batched_umount(self):
         self.assertIn('GMC=/sys/kernel/gpu/gpu_max_clock', self.rt)
         self.assertIn('gpu_max_clock.capped', self.rt)
+        self.assertIn('fold8_coloros.sh" gpu-max', self.rt)
         self.assertIn('xargs -n 64 "$BB" umount -l', self.rt)
         self.assertIn('if [ $n -lt 2 ]', self.rt)
 

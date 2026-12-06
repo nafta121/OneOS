@@ -204,7 +204,8 @@ static int unpack(const char *dest) {
         if(!fgets(header,sizeof(header),stdin)||!strchr(header,'\n')||sscanf(header,"%u %llu %o %c",&len,&size,&mode,&extra)!=3)break;
         if(!len){int extra=fgetc(stdin);close(root);return size==0&&mode==0&&extra==EOF?0:1;}
         if(len>=sizeof(path)||++count>50000||size>536870912ULL||(total+=size)>1073741824ULL)break;
-        if(fread(path,1,len,stdin)!=len)break;path[len]=0;
+        if(fread(path,1,len,stdin)!=len)break;
+        path[len]=0;
         if(path[0]=='/'||memchr(path,0,len)||path[len-1]=='/')break;
         int dir=dup(root),bad=0;char *part=path,*next;
         while((next=strchr(part,'/'))){*next=0;
@@ -281,7 +282,7 @@ static int launch(void) {
 int main(int argc,char **argv) {
     signal(SIGPIPE,SIG_IGN);
     if(argc==2&&!strcmp(argv[1],"--daemon")){
-        if(getuid()!=0)return 1;umask(077);unlink(SOCK);
+        if(getuid()!=0)return 1;umask(077);unlink(SOCK);unlink(GRANTS ".new");
         int s=socket(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0);struct sockaddr_un a={.sun_family=AF_UNIX};strcpy(a.sun_path,SOCK);
         if(s<0||bind(s,(struct sockaddr*)&a,sizeof(a))||chmod(SOCK,0666)||listen(s,16)){perror("guest root daemon");return 1;}
         signal(SIGCHLD,reap);serve(s);return 0;

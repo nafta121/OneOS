@@ -37,7 +37,7 @@ jobs:
 
       - name: Run S22 One UI 8.0 (v0.5.60 Wave 1+2+3) & upstream regression tests
         run: |
-          sh -n switcher/assets/guest_prepare.sh switcher/assets/oneos_switch.sh switcher/assets/guest_start.sh switcher/assets/guest_props.sh switcher/assets/return_to_oneui.sh scripts/patch-camera-native.sh
+          sh -n switcher/assets/guest_prepare.sh switcher/assets/guest_camera_a16.sh switcher/assets/guest_net_fix.sh switcher/assets/guest_app_storage_loop.sh switcher/assets/oneos_switch.sh switcher/assets/guest_start.sh switcher/assets/guest_props.sh switcher/assets/return_to_oneui.sh switcher/assets/fold8_coloros.sh scripts/patch-camera-native.sh
           python3 scripts/test-s22-v0560-kernel510-camera.py
           python3 scripts/test-s22-v0560-wave1-wave2.py
           python3 scripts/test-s22-v0560-wave3-coloros17-ai-media.py
@@ -46,6 +46,14 @@ jobs:
           python3 scripts/test-performance-handover.py
           python3 scripts/test-coloros-visual-props.py
           python3 scripts/test-guest-refresh-rate.py
+          python3 scripts/test-renderengine-props.py
+          python3 scripts/test-guest-root.py
+          python3 scripts/test-coloros-followup.py
+          python3 scripts/test-guest-boot-service-gate.py
+          python3 scripts/test-guest-module-lifecycle.py
+          python3 scripts/test-guest-panel-fit.py
+          python3 scripts/test-oplus-aod-feature.py
+          python3 scripts/test-permission-cleanup.py
 
       - name: Build guest manager APK
         env:

@@ -38,6 +38,8 @@ host_part_mounts > "$STAGE/host_part_mounts.before"
 # returned: refuse, and let the return (reboot) clean up.
 [ -r "$STAGE/bridges.sh" ] || { echo "ERROR: $STAGE/bridges.sh missing"; exit 4; }
 . "$STAGE/bridges.sh" || { echo "ERROR: $STAGE/bridges.sh unreadable"; exit 4; }
+[ -r "$STAGE/guest_camera_a16.sh" ] || { echo "ERROR: $STAGE/guest_camera_a16.sh missing"; exit 4; }
+. "$STAGE/guest_camera_a16.sh" || { echo "ERROR: $STAGE/guest_camera_a16.sh unreadable"; exit 4; }
 for need in app:app user:user user_de:user_de data:user/0 media:media; do
     case " $BRIDGES " in *" $need "*) ;; *) echo "ERROR: bridges.sh lacks $need; not starting the guest"; exit 4 ;; esac
 done
@@ -1181,30 +1183,8 @@ samcam_prepare() {
        cp -a /system/cameradata "$STAGE/samcam_cameradata" 2>/dev/null; then
         scf="$STAGE/samcam_cameradata/camera-feature.xml"
         if [ -f "$scf" ] && [ ! -L "$scf" ]; then
-            $BB sed -i -e 's/="LIVE_FOCUS_LITE"/=""/g' \
-                -e '/name="SHOOTING_MODE_MACRO"/{s/back="MACRO"/back=""/;s/enable="true"/enable="false"/}' "$scf" 2>/dev/null || true
-            SCAMRES="3264x2448 2560x1920 2048x1536 1600x1200 1280x960 640x480 1920x1080 1280x720 352x288 320x240 176x144 3264x1836 2560x1440 2048x1152 2592x1944 1440x1080 4128x3096 4128x2322 1024x576 3840x2160 5312x2988 3984x2988 2976x2976 1072x1072 2448x2448 4608x2592 1440x1440 1920x1440 2592x1458 3344x3344 1936x1936 1920x1920 1088x1088 2576x1932 960x960 4608x3456 4032x3024 4032x2268 2880x2160 3024x3024 2160x2160 1066x800 800x800 1616x1212 1600x900 720x720 3456x3456 1536x1536 720x540 540x540 3088x3088 4032x1960 3264x1592 2224x1080 3648x2052 3648x2736 2736x2736 4032x1908 3968x2232 3968x1880 2280x1080 4608x2184 2288x1080 3216x1528 2640x1288 3216x1808 2640x1488 2944x2208 2640x1980 2208x2208 1968x1968 4032x1800 4032x1816 3968x1784 2400x1080 3216x1448 4000x1800 4000x2252 4000x3000 2992x2992 9248x6936 7680x4320 12000x9000 7296x5472 5888x4416 3840x1644 1920x824 7680x3296 4000x1868 3968x1852 3216x1500 2320x1080 8160x6120 3968x1832 2336x1080 4000x1844 3216x1488 4000x1848 3392x1564 3392x1580 3392x1908 3392x2544 2544x2544 16320x12240 3840x1648 7936x4464 5472x5472 7936x3700 7936x3664 7936x3572 8160x4592 6112x6112 8160x3808 8160x3768 9248x5204 6928x6928 9248x4312 9248x4268 9248x4164 12000x6752 8992x8992 12000x5596 12000x5540 12000x5400 16320x9180 12240x12240 16320x7612 16320x7532 7680x3248 3840x1624 2560x1080 1712x720 7680x2784 3840x1392 2976x1080 1984x720 1920x808 1920x696 4000x1716 3968x1700 4000x1688 4000x1456 3840x2880 5712x4284 5712x3212 4272x4272 5712x2636 7680x2160 3968x1116 3328x936 2240x630 1920x540 4000x1124 3056x1412 3056x1720 3056x2296 2288x2288 1920x2160 3840x4320 4640x3480 4640x2612 3472x3472 4640x2142 4640x1988 3008x2256 3008x1692 2256x2256 3008x1388 4080x3060 960x540"
-            if $BB awk -v known="$SCAMRES" '
-                BEGIN { n = split(known, k, " "); for (i = 1; i <= n; i++) ok[k[i]] = 1 }
-                function pick(w, h,    i, a, b, kw, kh, best, ba, up, ua) {
-                    best = ""; ba = 0; up = ""; ua = 0
-                    for (i = 1; i <= n; i++) { split(k[i], a, "x"); kw = a[1] + 0; kh = a[2] + 0
-                        b = kw * h - kh * w; if (b < 0) b = -b; if (b * 100 > kh * h) continue
-                        if (kw * kh <= w * h) { if (kw * kh > ba) { ba = kw * kh; best = k[i] } }
-                        else if (ua == 0 || kw * kh < ua) { ua = kw * kh; up = k[i] } }
-                    return best != "" ? best : up }
-                { line = $0; out = ""
-                  while (match(line, /value="[0-9]+x[0-9]+"/)) {
-                      v = substr(line, RSTART + 7, RLENGTH - 8); split(v, d, "x"); r = v
-                      if (!(v in ok)) { r = pick(d[1] + 0, d[2] + 0); if (r == "") r = v; else if (r != v) changed++ }
-                      out = out substr(line, 1, RSTART - 1) "value=\"" r "\""; line = substr(line, RSTART + RLENGTH) }
-                  print out line }
-                END { print changed + 0 > "/dev/stderr" }' "$scf" > "$scf.tmp" 2> "$scf.n" && [ -s "$scf.tmp" ]; then
-                mv -f "$scf.tmp" "$scf"
-                scn=$(cat "$scf.n" 2>/dev/null); rm -f "$scf.n"
-                [ "${scn:-0}" -gt 0 ] 2>/dev/null && echo "Samsung Camera: clamped $scn unsupported picture size(s) in camera-feature.xml"
-            else
-                rm -f "$scf.tmp" "$scf.n"
+            if scn=$(sanitize_camera_feature_xml "$scf" 1) && [ "${scn:-0}" -gt 0 ] 2>/dev/null; then
+                echo "Samsung Camera: clamped $scn unsupported picture size(s) in camera-feature.xml"
             fi
             chown -R 0:0 "$STAGE/samcam_cameradata" 2>/dev/null || true
             chmod -R go-w "$STAGE/samcam_cameradata" 2>/dev/null || true
@@ -1570,38 +1550,12 @@ if [ -f "$STAGE/data/oneos_root/enabled" ] && [ ! -d "$ROOTFS/system/xbin" ]; th
         echo 'Guest root: missing system/xbin supplied by a private read-only overlay'
     else
         # The android12-5.10 kernels (S22 series, S23 FE, A25, A33, A53) refuse overlayfs here
-        # as on system_ext ("Operation not supported on transport endpoint"): with guest root on,
-        # every switch of the A33 0.4.72 f8cc2067 ended at prepare. As for system_ext (0.4.70):
-        # the top level of the image /system copied on this tmpfs (folders, empty files, links)
-        # plus xbin, and each entry bound from the image. Nothing is mounted under it yet.
-        GF="$GRO/farm"; GOR="$GRO/orig"; fok=1; fn=0
-        rm -rf "$GF" && mkdir -p "$GF/xbin" "$GOR" || fok=0
-        for e in "$ROOTFS/system"/* "$ROOTFS/system"/.[!.]*; do
-            [ $fok = 1 ] || break
-            [ -e "$e" ] || [ -L "$e" ] || continue
-            n=${e##*/}
-            if [ -L "$e" ]; then cp -P "$e" "$GF/$n" || fok=0
-            elif [ -d "$e" ]; then mkdir -p "$GF/$n" || fok=0
-            else : > "$GF/$n" || fok=0; fi
-        done
-        if [ $fok = 1 ]; then
-            chmod 755 "$GF" "$GF/xbin"
-            $BB chcon -R u:object_r:system_file:s0 "$GF" 2>/dev/null || true
-            if $BB mount --bind "$ROOTFS/system" "$GOR" && $BB mount --bind "$GF" "$ROOTFS/system"; then
-                for e in "$GOR"/* "$GOR"/.[!.]*; do
-                    [ -e "$e" ] && [ ! -L "$e" ] || continue
-                    if $BB mount --bind "$e" "$ROOTFS/system/${e##*/}"; then fn=$((fn + 1)); else fok=0; break; fi
-                done
-            else
-                fok=0
-            fi
-        fi
-        if [ $fok = 1 ] && [ -d "$ROOTFS/system/xbin" ]; then
-            echo "Guest root: no overlayfs on this kernel; missing system/xbin supplied by a copy of the system top level ($fn entries of the image bound into it)"
+        # as on system_ext ("Operation not supported on transport endpoint"): farm /system top
+        # level privately with xbin/ added so every existing entry stays bound via --rbind.
+        if farm_dir "$ROOTFS/system" "$GRO" xbin/ && [ -d "$ROOTFS/system/xbin" ]; then
+            echo "Guest root: no overlayfs on this kernel; missing system/xbin supplied by a farmed copy of the system top level"
         else
-            awk -v r="$ROOTFS/system/" 'index($2, r) == 1 {print $2}' /proc/mounts | sort -r | while read -r m; do $BB umount -l "$m"; done
-            grep -q " $ROOTFS/system tmpfs " /proc/mounts && $BB umount -l "$ROOTFS/system"
-            $BB umount -l "$GOR" 2>/dev/null
+            unfarm_dir "$ROOTFS/system" "$GRO"
             echo 'ERROR: guest root needs system/xbin, and neither an overlay nor a bound copy of the system top level worked'
             exit 3
         fi
@@ -1731,10 +1685,7 @@ if [ "$NEED_VK" = 1 ] || [ "$NEED_SB" = 1 ]; then
                     [ "$NEED_SB" = 1 ] &&
                         echo "Audio: supplied One UI's libsamsungSoundbooster_plus_legacy.so + ${HSB_VER##*/} in /system/lib64 (no overlayfs$([ "$SB_HIDE_EQ" = 1 ] && echo ', hid guest libsoundboostereq_legacy.so'))"
                 else
-                    awk -v r="$ROOTFS/system/lib64/" 'index($2, r) == 1 {print $2}' /proc/mounts | sort -r | while read -r m; do $BB umount -l "$m" 2>/dev/null || true; done
-                    grep -q " $ROOTFS/system/lib64 tmpfs " /proc/mounts && $BB umount -l "$ROOTFS/system/lib64" 2>/dev/null || true
-                    $BB umount -l "$VKF/orig" 2>/dev/null || true
-                    $BB umount -l "$VKF/farm" 2>/dev/null || true
+                    unfarm_dir "$ROOTFS/system/lib64" "$VKF"
                     echo "!!! /system/lib64 overlay and non-overlayfs farm refused; keeping guest libraries"
                 fi
             fi
@@ -4528,14 +4479,7 @@ EXCPU
                         $BB mount -o remount,bind,ro "$OPL" 2>/dev/null || true
                         echo "OPPO AI engine: created /odm/etc/public.libraries.txt with libaiboost.so (farmed)"
                     else
-                        if type unfarm_dir >/dev/null 2>&1; then
-                            unfarm_dir "$ROOTFS/odm/etc" "$STAGE/odm_publibs_farm"
-                        else
-                            awk -v r="$ROOTFS/odm/etc/" 'index($2, r) == 1 {print $2}' /proc/mounts | sort -r | while read -r m; do $BB umount -l "$m" 2>/dev/null || true; done
-                            $BB umount -l "$ROOTFS/odm/etc" 2>/dev/null || true
-                            $BB umount -l "$STAGE/odm_publibs_farm/orig" 2>/dev/null || true
-                            $BB umount -l "$STAGE/odm_publibs_farm/farm" 2>/dev/null || true
-                        fi
+                        unfarm_dir "$ROOTFS/odm/etc" "$STAGE/odm_publibs_farm"
                     fi
                 fi
             fi
@@ -4827,7 +4771,7 @@ if [ "${ONEOS_PROFILE:-}" = f8 ] && grep -q '^  "set": "pixel-f8",$' "$STAGE/.on
 elif [ "${ONEOS_PROFILE:-}" = f8u ] && grep -q '^  "set": "pixel-f8u",$' "$STAGE/.oneos_stage"; then
     UNFOLD_RRO=OneOSPixelUnfold.apk
 fi
-if [ "${ONEOS_PROFILE:-}" = f8 ] && grep -q '^  "image": "\(lineage24-infiniti\|infinityx41-findx9u\)",$' "$STAGE/.oneos_stage" && [ -f "$STAGE/OneOSSettingsSplit.apk" ]; then
+if [ "${ONEOS_PROFILE:-}" = f8 ] && grep -qE '^  "image": "(lineage24-infiniti|infinityx41-findx9u)",$' "$STAGE/.oneos_stage" && [ -f "$STAGE/OneOSSettingsSplit.apk" ]; then
     mkdir -p "$STAGE/oem/overlay" &&
         cp "$STAGE/OneOSSettingsSplit.apk" "$STAGE/oem/overlay/" &&
         chmod 644 "$STAGE/oem/overlay/OneOSSettingsSplit.apk" &&
@@ -4996,42 +4940,7 @@ fi
 # from One UI 8.0's cameraserver parcel (already rebuilt upstream in One UI 9.5 Beta 2 r10+ and
 # Evolution X r1+, whose hashes return 2 no-op). Placed under $STAGE/session/ so StageStatus.LEFTOVER
 # ignores it and return_to_oneui.sh cleans it up. ONEOS_A16_CAMERA_FW_SESSION=0 disables.
-oneui8_patch_framework_jar() {
-    _src=$1; _dst=$2
-    [ -f "$_src" ] && [ ! -L "$_src" ] || return 2
-    _sha=$(sha256sum "$_src" 2>/dev/null | cut -c1-64)
-    case "$_sha" in
-        8048477f623e812581e6080feb68d53f3b093d2abf57bf0b853ebbab89272704)
-            _want=4d165e2e53726ad3a3463196d782a725bc9eab006c08e5bab88a3eda825d330c
-            set -- \
-                '9062721:\232\255\262\134' \
-                '9062785:\006\377\344\034\370\037\176\135\071\031\176\276\110\212\276\272\135\360\267\247\375\127\203\155' \
-                '14304625:\011' \
-                '14304629:\003' \
-                '14715373:\022' \
-                '14715375:\043\003\212\036\000\000\000' \
-                '14715383:\000\000\000\000\000\000' \
-                '58981173:\232\255\262\134' ;;
-        da7da5165927a53111aaf60f069e608ef9fce3e3251065a9e05eeba6594d2d62)
-            _want=54d6d42a06c193a243ac6c22c74bbf37cdab4cc1daf667b542db04927082479f
-            set -- \
-                '10105266:\104\231\061\206' \
-                '10105330:\136\130\056\100\055\377\045\262\275\201\250\206\103\333\111\376\171\202\237\224\255\017\351\011' \
-                '15716106:\022\000\043\001\143\037\000\000\000' \
-                '15716116:\000\000\000\000\000\000' \
-                '52508459:\104\231\061\206' ;;
-        *) return 2 ;;
-    esac
-    rm -f "$_dst" && cp "$_src" "$_dst" || return 1
-    for _ent in "$@"; do
-        $BB printf "${_ent#*:}" | $BB dd of="$_dst" bs=1 seek="${_ent%%:*}" conv=notrunc 2>/dev/null || { rm -f "$_dst"; return 1; }
-    done
-    [ "$(sha256sum "$_dst" 2>/dev/null | cut -c1-64)" = "$_want" ] || { rm -f "$_dst"; return 1; }
-    chmod 644 "$_dst" && chown 0:0 "$_dst" 2>/dev/null || true
-    $BB touch -t 202611280000 "$_dst" 2>/dev/null || true
-    $BB chcon u:object_r:system_file:s0 "$_dst" 2>/dev/null || true
-    return 0
-}
+# oneui8_patch_framework_jar() is defined in guest_camera_a16.sh.
 rm -f "$STAGE/session/framework.oneui8.session.jar"
 if [ "$A17_ON_A16" = 1 ] && [ "$A16_CAMERA" = 1 ] && [ "${A16_OUI:-0}" -lt 80500 ] &&
    [ "$CAM_FW" = framework_patched_oneui8.jar ] && [ "${ONEOS_A16_CAMERA_FW_SESSION:-1}" = 1 ] &&
@@ -5081,85 +4990,7 @@ fi
 # ColorOS 17 (fae755c0), Nothing OS 5 (357fa17f), and Evolution X (0afd2668). Placed under
 # $STAGE/session/ so StageStatus.LEFTOVER ignores it and return_to_oneui.sh cleans it up.
 # ONEOS_A16_CAMERA_NATIVE=0 keeps the One UI 9.0 binary.
-oneui8_patch_camera_client() {
-    _src=$1; _dst=$2
-    [ -f "$_src" ] && [ ! -L "$_src" ] || return 2
-    _sha=$(sha256sum "$_src" 2>/dev/null | cut -c1-64)
-    case "$_sha" in
-        fa8e9a30492053683100eb30103c8dc872234b759e113c549ac11abd01fc2476)
-            # One UI 9.5 Beta 2 (oneui95-a16 r10/r11)
-            _want=7ac13617a41b0434b8563dc02f529d5bce97ed56b664539fdc55d9be60c1b4d2
-            set -- \
-                '312784:\001\000\200\122\175' '313768:\001\000\200\122\207\231' '314768:\001\000\200\122\215\230' '321260:\001\000\200\122\066' \
-                '335392:\001\000\200\122\151' '336428:\001\031' '338112:\141' '340068:\241' \
-                '340852:\301' '341716:\341\003' '342564:\001' '343488:\041' \
-                '344420:\101' '345264:\141' '346120:\201' '346920:\241' \
-                '475920:\001\031' '476800:\101' '477744:\141' '478620:\201' \
-                '479464:\241' '480340:\301' '481196:\341\001' '482044:\001' \
-                '482888:\041' '483756:\101' '484616:\141' '485500:\201' \
-                '486388:\241' '487276:\301' '488124:\341\002' '488992:\001' \
-                '489836:\041' '490732:\101' '491588:\141' '492716:\001\031' \
-                '629324:\037\040\003\325' ;;
-        23d98173e40ce788bc66d4a9678d06869fe5010ade40f001128b30c17ea57e7a)
-            # One UI 9.5 Beta 1 (oneui95-a16 r7..r9)
-            _want=7ac13617a41b0434b8563dc02f529d5bce97ed56b664539fdc55d9be60c1b4d2
-            set -- \
-                '312784:\001\000\200\122' '312788:\175\232\001\224' '313768:\001\000\200\122' '313772:\207\231\001\224' \
-                '314768:\001\000\200\122' '314772:\215\230\001\224' '321260:\001\000\200\122' '321264:\066\222\001\224' \
-                '335392:\001\000\200\122' '335396:\151\204\001\224' '336428:\001\031\200\122' '338112:\141\003\200\122' \
-                '340068:\241\003\200\122' '340852:\301\003\200\122' '341716:\341\003\200\122' '342564:\001\004\200\122' \
-                '343488:\041\004\200\122' '344420:\101\004\200\122' '345264:\141\004\200\122' '346120:\201\004\200\122' \
-                '346920:\241\004\200\122' '398880:\353\377\377\027' '475920:\001\031\200\122' '476800:\101\001\200\122' \
-                '477744:\141\001\200\122' '478620:\201\001\200\122' '479464:\241\001\200\122' '480340:\301\001\200\122' \
-                '481196:\341\001\200\122' '482044:\001\002\200\122' '482888:\041\002\200\122' '483756:\101\002\200\122' \
-                '484616:\141\002\200\122' '485500:\201\002\200\122' '486388:\241\002\200\122' '487276:\301\002\200\122' \
-                '488124:\341\002\200\122' '488992:\001\003\200\122' '489836:\041\003\200\122' '490732:\101\003\200\122' \
-                '491588:\141\003\200\122' '492716:\001\031\200\122' '629324:\037\040\003\325' ;;
-        fae755c0225bb9cdd3553fc26a11092fd035984c8432adbf22c3c8d70275fa30)
-            # ColorOS 17 (x9u-in-1105-a16 r1..r8)
-            _want=154b51d9a0cb6e853d9e8d0de528b312e9f06cad1306b4459b6f15c29e6028c0
-            set -- \
-                '245500:\001\000\200\122' '245504:\356\072\001\224' '246488:\001\000\200\122' '246492:\367\071\001\224' \
-                '247492:\001\000\200\122' '247496:\374\070\001\224' '253056:\001\000\200\122' '253060:\215\063\001\224' \
-                '267960:\001\000\200\122' '267964:\377\044\001\224' '268996:\001\031\200\122' '346516:\001\031\200\122' \
-                '347400:\101\001\200\122' '348348:\141\001\200\122' '349212:\241\001\200\122' '350092:\301\001\200\122' \
-                '350952:\341\001\200\122' '351804:\001\002\200\122' '352652:\041\002\200\122' '353524:\101\002\200\122' \
-                '354388:\141\002\200\122' '355276:\201\002\200\122' '356168:\241\002\200\122' '357060:\301\002\200\122' \
-                '357912:\341\002\200\122' '358784:\001\003\200\122' '359632:\041\003\200\122' '360532:\101\003\200\122' \
-                '361392:\141\003\200\122' '362524:\001\031\200\122' '467404:\037\040\003\325' ;;
-        357fa17f86b9cb7f0f4e517b940b5476693db1c4e411a0dc95bb701666ad724c)
-            # Nothing OS 5 (nothing-a-a16 r1)
-            _want=c747401c1a5f75c1094780d58afb493f51bb02badde24d2409c8ae21617c74e6
-            set -- \
-                '262616:\001\000\200\122\077' '263592:\001\000\200\122\113' '264584:\001\000\200\122\123' '270076:\001\000\200\122\366\105' \
-                '283232:\001\000\200\122\035' '284256:\001\031' '360000:\001\031' '360884:\101' \
-                '361832:\141' '362696:\241' '363576:\301' '364436:\341\001' \
-                '365288:\001' '366136:\041' '367008:\101' '367872:\141' \
-                '368760:\201' '369652:\241' '370544:\301' '371396:\341\002' \
-                '372268:\001' '373116:\041' '374016:\101' '374876:\141' \
-                '376008:\001\031' '497656:\037\040\003\325' ;;
-        0afd26681079324c3ef901c4c04066b5b3aae68de9c42fc5efc3871ad540cd1f)
-            # Evolution X (evox-a16 r1..r5)
-            _want=16ca5d948eb58d7b40bc933be3192dc4c8cfe666fe101c981fe8cb015fcc31ac
-            set -- \
-                '241280:\001\000\200\122\145' '242256:\001\000\200\122\161' '243248:\001\000\200\122\171' '248740:\001\000\200\122\034' \
-                '261896:\001\000\200\122\103' '262920:\001\031' '337560:\001\031' '338444:\101' \
-                '339392:\141' '340256:\241' '341136:\301' '341996:\341\001' \
-                '342848:\001' '343696:\041' '344568:\101' '345432:\141' \
-                '346320:\201' '347212:\241' '348104:\301' '348956:\341\002' \
-                '349828:\001' '350676:\041' '351576:\101' '352436:\141' \
-                '353568:\001\031' '458288:\037\040\003\325' ;;
-        *) return 2 ;;
-    esac
-    rm -f "$_dst" && cp "$_src" "$_dst" || return 1
-    for _ent in "$@"; do
-        $BB printf "${_ent#*:}" | $BB dd of="$_dst" bs=1 seek="${_ent%%:*}" conv=notrunc 2>/dev/null || { rm -f "$_dst"; return 1; }
-    done
-    [ "$(sha256sum "$_dst" 2>/dev/null | cut -c1-64)" = "$_want" ] || { rm -f "$_dst"; return 1; }
-    chmod 644 "$_dst" && chown 0:0 "$_dst" 2>/dev/null || true
-    $BB chcon u:object_r:system_lib_file:s0 "$_dst" 2>/dev/null || true
-    return 0
-}
+# oneui8_patch_camera_client() is defined in guest_camera_a16.sh.
 rm -f "$STAGE/session/libcamera_client.oneui8.session.so"
 if [ "$A17_ON_A16" = 1 ] && [ "$A16_CAMERA" = 1 ] && [ "${A16_OUI:-0}" -lt 80500 ] &&
    [ "$CAM_CL" = libcamera_client_patched.so ] && [ "${ONEOS_A16_CAMERA_NATIVE:-1}" = 1 ] &&
@@ -6064,7 +5895,7 @@ if grep -q '^ro.build.version.oneui=' "$ROOTFS/system/build.prop" 2>/dev/null &&
         cp "$DSET" "$DTXT"
     fi
     if [ -s "$DTXT" ] && grep -q 'forcedWidth=' "$DTXT"; then
-        FS_WAS=$(grep -o 'forcedWidth="[0-9]*" forcedHeight="[0-9]*"\|forcedHeight="[0-9]*" forcedWidth="[0-9]*"' "$DTXT" | head -n 1)
+        FS_WAS=$(grep -Eo 'forcedWidth="[0-9]*" forcedHeight="[0-9]*"|forcedHeight="[0-9]*" forcedWidth="[0-9]*"' "$DTXT" | head -n 1)
         awk '/<display / && /forcedWidth=/ { gsub(/ forced(Width|Height|Density)="[0-9]*"/, "") } { print }' "$DTXT" > "$DTXT.new"
         CTX=$(ls -Z "$DSET" 2>/dev/null | awk '{ print $1 }')
         case "$CTX" in u:object_r:*) ;; *) CTX=u:object_r:system_data_file:s0 ;; esac
@@ -8050,150 +7881,7 @@ chmod 755 "$STAGE/data/local/tmp/ensure_app_storage.sh" 2>/dev/null || true
 
 # A new install only becomes launchable once the dirs above exist, so sweep
 # while the guest is running instead of at boot only. Started by guest_start.
-cat > "$STAGE/data/local/tmp/net_fix.sh" <<'NETFIX'
-#!/system/bin/sh
-# The guest's ConnectivityService cannot install its routes into the host's
-# netd: every addRoute fails with "No such file or directory", so the final
-# catch-all ip rule keeps pointing at a table from a previous network and all
-# traffic ends in the "unreachable" rule. Symptom: the modem reports
-# MOBILE[LTE] CONNECTED / VALIDATED, yet every app (Aurora, Play Store) says
-# "check your internet connection" and even ping to the gateway fails.
-# Keep a private table (4242) in sync with the live interface - wifi first,
-# else mobile/CLAT - and point a catch-all rule at it. Idempotent.
-# (Since guest_start.sh restarts netd, the guest's routes do reach netd's own
-# tables; 0.4.58 limits the rule to what the phone itself sends, iif lo, so the
-# hotspot's forwarded traffic keeps netd's tethering rules.)
-# Usable = an IPv4 address AND a carrier. After One UI stops, wlan0 keeps One
-# UI's DHCP address with the link down (run 28: 192.168.x.y on a "linkdown"
-# wlan0 all session); picking it sent all traffic to a dead link.
-# 0.5.56: both the host's watcher and the guest's app loop run this every 10 s,
-# screen off too, about 40 programs a pass (A35 battery report: the loops' CPU
-# plus Samsung's per-program FIVE check in kworkers). Links, addresses, rules
-# and routes are summed first; when they are as this script last left them
-# there is nothing to repair and it stops there. The sum is written when the
-# script ends (after its own changes); the switch removes it at every start.
-# ONEOS_NETFIX_FULL=1 always runs it.
-NFS="${0%/*}/.net_fix.sum"
-# Brief forms and IPv4 routes only: the address lifetimes and IPv6 route
-# expiries count down every second (A36: no pass ever matched with them).
-nf_sum() { { ip -br link show; ip -4 -br addr show; ip rule show; ip -4 route show table all; } 2>/dev/null | md5sum; }
-NFNOW=$(nf_sum)
-if [ "${ONEOS_NETFIX_FULL:-0}" != 1 ] && [ -n "$NFNOW" ]; then
-    NFOLD=""; [ -f "$NFS" ] && read -r NFOLD < "$NFS"
-    [ "$NFOLD" = "$NFNOW" ] && exit 0
-fi
-trap 'nf_sum > "$NFS" 2>/dev/null' EXIT
-usable() {
-    [ "$(cat "/sys/class/net/$1/carrier" 2>/dev/null)" = 1 ] &&
-        ip -4 addr show "$1" 2>/dev/null | grep -q "inet "
-}
-# Without Wi-Fi: the mobile interface netd made the default network (its rule
-# "fwmark 0x0/0xffff iif lo lookup <if>"), then the first usable rmnet_data.
-# The first one alone could be the IMS PDN (0.4.60 reports 5278f632, 4cc84045:
-# 4242 on the IMS rmnet_data for a while, the phone's internet into the IMS APN).
-# 0.5.57: a rule's table as its interface. The host's ip names netd's tables ("lookup rmnet_data8"), the guest's
-# prints their numbers ("lookup 1219", no rt_tables names in its namespace). Both copies of this script (the
-# host watcher and the guest's app loop) run on the same rules, and the guest copy found no default-network
-# rule, fell back to the first usable rmnet_data (the IMS PDN) and dropped every 14998 rule, which the host
-# copy put back: the two undid each other all session, mobile data broken (S25 Ultra PixelOS 6d195291).
-tdev() {
-    case "$1" in
-        ''|*[!0-9]*) echo "$1" ;;
-        *) ip route show table "$1" 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit }}' ;;
-    esac
-}
-iface=""
-if usable wlan0; then
-    iface=wlan0
-else
-    d=$(tdev "$(ip rule show 2>/dev/null | awk '/fwmark 0x0\/0xffff iif lo lookup / {print $NF; exit}')")
-    case "$d" in rmnet_data*) usable "$d" && iface=$d ;; esac
-    [ -n "$iface" ] || for d in $(ip -o link show 2>/dev/null | awk -F': ' '{print $2}' | sed 's/@.*//' | grep '^rmnet_data'); do
-        if usable "$d"; then iface=$d; break; fi
-    done
-fi
-[ -z "$iface" ] && exit 0
-subnet=$(ip route show table all 2>/dev/null | awk -v d="$iface" \
-    '$2=="dev" && $3==d && $0 ~ /scope link/ && $1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+\// {print $1; exit}')
-[ -z "$subnet" ] && exit 0
-gw=$(ip route show table all 2>/dev/null | awk -v d="$iface" \
-    '$1=="default" && $2=="via" && $4=="dev" && $5==d && $3 ~ /^[0-9]+\./ {print $3; exit}')
-case "$iface" in
-    # Raw-IP link, no ARP: a device route is enough. Carriers hand out small
-    # subnets (run 27: a /30), where a guessed ".1" gateway is not even inside.
-    rmnet_data*) via="dev $iface" ;;
-    # no IPv4 default anywhere (netd never installed one): assume the first host
-    *) [ -z "$gw" ] && gw="${subnet%.*}.1"; via="via $gw dev $iface" ;;
-esac
-cur_if=$(ip route show table 4242 2>/dev/null | awk '$1=="default"{for(i=1;i<NF;i++) if($i=="dev"){print $(i+1); exit}}')
-if [ "$cur_if" != "$iface" ]; then
-    ip route flush table 4242 2>/dev/null
-    echo "net route: table 4242 now uses $iface ($via), was ${cur_if:-none}"
-fi
-ip route replace "$subnet" dev "$iface" table 4242 2>/dev/null
-ip route replace default $via table 4242 2>/dev/null
-# The phone's other IPv4 subnets (the hotspot's swlan0, USB and Bluetooth
-# tethering, Wi-Fi Direct) are not reached through the upstream: throw them out
-# of 4242, so the lookup falls through to netd's own tables as on One UI.
-# Without this, every reply the phone itself sends to a hotspot client (DNS
-# from dnsmasq, ICMP) took 4242's default back out of the upstream (S25 Ultra
-# ColorOS sessions 30124d7e and 516ef4ce: clients connected, no internet).
-# Prefixes shorter than /8 are left alone (a VPN's 0.0.0.0/1 split routes).
-want=$(ip route show table all 2>/dev/null | awk -v d="$iface" \
-    '$2=="dev" && $3!=d && $0 ~ / scope link/ && $1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+\/([89]|[12][0-9]|3[0-2])$/ {print $1}' | sort -u)
-have=$(ip route show table 4242 2>/dev/null | awk '$1=="throw"{print $2}')
-for p in $have; do
-    case " $(echo $want) " in *" $p "*) ;; *) ip route del throw "$p" table 4242 2>/dev/null ;; esac
-done
-for p in $want; do
-    case " $(echo $have) " in
-        *" $p "*) ;;
-        *) ip route replace throw "$p" table 4242 2>/dev/null && echo "net route: $p stays on netd's routes (not $iface)" ;;
-    esac
-done
-# Priority must beat the per-uid rules netd already installed for previous
-# networks (15040/29040/29998): app sockets carry an fwmark, so a catch-all
-# placed after those still sends them into a dead table even though root's
-# unmarked pings work.
-# Only what the phone itself sends (iif lo). Forwarded packets keep netd's
-# rules: the tethering module's "iif swlan0 lookup <upstream>" and the route
-# back to the client's subnet. "from all lookup 4242" sent every reply from
-# the internet to a hotspot client back out of the upstream, where the FORWARD
-# chain dropped it.
-cur=$(ip rule show 2>/dev/null | awk '/^14999:/{print; exit}')
-case "$cur" in
-    *"iif lo lookup 4242"*) ;;
-    *)
-        for n in 1 2 3; do ip rule del priority 14999 2>/dev/null || break; done
-        ip rule add iif lo lookup 4242 priority 14999 2>/dev/null
-        ip rule del priority 31999 2>/dev/null
-        echo "net route repaired: $iface $subnet gw $gw"
-        ;;
-esac
-# Sockets bound to a mobile network on purpose (Samsung IMS's SIP to the
-# P-CSCF, MMS) carry that network's netId in their fwmark; netd routes them
-# with its explicit-network rules (priority 16000, "fwmark 0x1<netId>/0x1ffff
-# iif lo lookup rmnet_dataN"), which come after 14999. 0.4.60 S918B Viettel
-# (65e30c5c): every REGISTER to 10.204.64.81 left through table 4242's
-# rmnet_data0 and ended in TimerF; the one REGISTER sent while 4242 happened to
-# use the IMS interface got its 401 at once. The same rules again at 14998, so
-# they win over 4242; a table without a matching route falls through to 14999
-# as before. Only mobile interfaces; kept in step with netd's.
-want=$(ip rule show 2>/dev/null | awk '$1 == "16000:" && / iif lo / && / fwmark / { $1 = ""; sub(/^ +/, ""); print }' |
-    while read -r r; do case "$(tdev "${r##* }")" in rmnet_data*) echo "$r" ;; esac; done)
-have=$(ip rule show 2>/dev/null | awk '$1 == "14998:" { $1 = ""; sub(/^ +/, ""); print }')
-# No mobile explicit-network rule read (netd between networks, or tables not resolved): leave 14998 as it is.
-[ -n "$want" ] || exit 0
-echo "$have" | while read -r r; do
-    [ -n "$r" ] || continue
-    printf '%s\n' "$want" | grep -qxF "$r" || { ip rule del $r priority 14998 2>/dev/null && echo "net route: dropped 14998: $r"; }
-done
-echo "$want" | while read -r r; do
-    [ -n "$r" ] || continue
-    printf '%s\n' "$have" | grep -qxF "$r" || { ip rule add $r priority 14998 2>/dev/null && echo "net route: 14998: $r (bound sockets keep their network)"; }
-done
-exit 0
-NETFIX
+cp -f "$STAGE/guest_net_fix.sh" "$STAGE/data/local/tmp/net_fix.sh" || { echo "ERROR: $STAGE/guest_net_fix.sh missing"; exit 4; }
 chmod 755 "$STAGE/data/local/tmp/net_fix.sh" 2>/dev/null || true
 rm -f "$STAGE/data/local/tmp/.net_fix.sum"
 if [ "${ONEOS_GUEST_HOT_DEXOPT:-1}" = 0 ]; then
@@ -8202,97 +7890,7 @@ else
     rm -f "$STAGE/data/oneos_hot_dexopt.disable" 2>/dev/null || true
 fi
 
-cat > "$STAGE/data/local/tmp/app_storage_loop.sh" <<'APPLOOP'
-#!/system/bin/sh
-# Watches for installs/removals, gives the new package its data dirs, and makes
-# the launcher re-query so the app actually shows up.
-last=""
-up=0
-while true; do
-    sleep 10
-    case "$(getprop sys.boot_completed)" in 1) ;; *) continue ;; esac
-    # 0.5.18 (owner, A36: Nothing OS sluggish, "on Nothing Phone 3a it's smooth"): 217 of 242 guest apps ran
-    # uncompiled (dexopt status verify): a guest's apps are compiled by the background dexopt job, which waits for
-    # an idle phone on its charger, rare in a session, and compiles only apps with a usage profile (22 of 242);
-    # the images' own precompiled code does not hold with OneOS's patched framework. Owner: "It should compile apps
-    # fully for all OS'es and all devices": once per framework (a set update changes it), two minutes after boot,
-    # every app is compiled fully (speed), in the background so the network fix below keeps its pace.
-    up=$((up + 1))
-    # Selective hot-path ART compilation (ONEOS_GUEST_HOT_DEXOPT=1, default on; skipped when full
-    # /data/oneos_dexopt.enable is active or already completed for this framework.jar): 90 s after boot,
-    # compile only installed core UI/Media/AI packages at nice 19, once per framework.jar MD5.
-    if [ $up -eq 9 ] && [ ! -f /data/oneos_dexopt.enable ] && [ ! -f /data/oneos_hot_dexopt.disable ]; then
-        key=$(cat /system/framework/framework.jar 2>/dev/null | md5sum | cut -d' ' -f1)
-        if [ -n "$key" ] && [ "$(cat /data/oneos_hot_dexopt.done 2>/dev/null)" != "$key" ] && [ "$(cat /data/oneos_dexopt.done 2>/dev/null)" != "$key" ]; then
-            ( HOT_PKGS="com.android.systemui com.oplus.launcher com.sec.android.app.launcher com.coloros.gallery3d com.sec.android.app.camera com.android.settings com.oplus.aiunit com.oplus.battery"
-              : > /data/oneos_hot_dexopt.log
-              compiled=0
-              for p in $HOT_PKGS; do
-                  pm path "$p" >/dev/null 2>&1 || continue
-                  nice -n 19 cmd package compile -m speed "$p" >> /data/oneos_hot_dexopt.log 2>&1 && compiled=$((compiled + 1))
-              done
-              echo "$key" > /data/oneos_hot_dexopt.done
-              echo "$(date) hot_dexopt: compiled $compiled core package(s) for framework $key" >> /data/app_storage.log ) < /dev/null > /dev/null 2>&1 &
-        fi
-    fi
-    # 0.5.22 (owner, 11-18: "I dont need OneOS optimization step"; it slowed the phone down with no gain
-    # he could see): off by default for every system. A guest file /data/oneos_dexopt.enable (the stage's
-    # data/oneos_dexopt.enable) turns it back on.
-    if [ $up -eq 12 ] && [ -f /data/oneos_dexopt.enable ]; then
-        # Keyed on the boot class path's framework.jar only: the apps' compiled code depends on it, never on
-        # services.jar (0.5.20: a services-only set update, the ColorOS fingerprint fix, started all 486 again).
-        # An app whose code is still up to date is skipped by compile itself.
-        key=$(cat /system/framework/framework.jar 2>/dev/null | md5sum | cut -d' ' -f1)
-        # The 0.5.18-0.5.19 key (framework.jar and services.jar together) of a finished run counts as this one.
-        okey=$(cat /system/framework/framework.jar /system/framework/services.jar 2>/dev/null | md5sum | cut -d' ' -f1)
-        [ -n "$key" ] && [ "$(cat /data/oneos_dexopt.done 2>/dev/null)" = "$okey" ] && echo "$key" > /data/oneos_dexopt.done
-        if [ -n "$key" ] && [ "$(cat /data/oneos_dexopt.done 2>/dev/null)" != "$key" ]; then
-            # App by app, with its progress in a notification (owner: show that it is optimizing); the last one
-            # says it is done and is swiped away (a shell notification cannot be withdrawn).
-            # As the shell user: a notification root posts names the package "root" and the notification
-            # service drops it ("Cannot fix notification ... NameNotFoundException: root"; A36 ColorOS and
-            # Nothing OS, 0.5.19: the progress never showed).
-            ( note() { if [ -x /data/oneos_bin/busybox ]; then /data/oneos_bin/busybox setuidgid 2000 cmd notification post -S bigtext -t "$1" oneos_dexopt "$2"; else cmd notification post -S bigtext -t "$1" oneos_dexopt "$2"; fi > /dev/null 2>&1; }
-              pkgs=$(pm list packages 2>/dev/null | sed -n 's/^package://p')
-              total=$(printf '%s\n' "$pkgs" | grep -c .)
-              echo "$(date) dexopt: compiling all $total apps fully for this framework" >> /data/app_storage.log
-              note "Optimizing apps for this system" "0 / $total · the phone may be warm and slower until it is done"
-              i=0; : > /data/oneos_dexopt.log
-              for p in $pkgs; do
-                  i=$((i + 1))
-                  cmd package compile -m speed "$p" >> /data/oneos_dexopt.log 2>&1
-                  [ $((i % 5)) -eq 0 ] && note "Optimizing apps for this system" "$i / $total · the phone may be warm and slower until it is done"
-              done
-              echo "$key" > /data/oneos_dexopt.done
-              note "Apps optimized ✓" "All $total apps are compiled for this system."
-              echo "$(date) dexopt: done" >> /data/app_storage.log ) < /dev/null > /dev/null 2>&1 &
-        fi
-    fi
-    netout=$(/system/bin/sh /data/local/tmp/net_fix.sh 2>/dev/null)
-    [ -n "$netout" ] && echo "$(date) $netout" >> /data/app_storage.log
-    cur=$(md5sum /data/system/packages.list 2>/dev/null | cut -d' ' -f1)
-    # 0.5.18: the sweep (a few processes per package) only when the package list changed, and every 5 minutes;
-    # every 10 s it was about 6 % of a core all session (owner, A36: Nothing OS sluggish).
-    # 0.5.56: every 30 minutes besides a change (owner, A36 Evolution X "laggy sometimes": a sweep forks about
-    # 1,200 stat calls for 240 apps; the reinstall it repairs always changes the package list).
-    sweeps=$(( ${sweeps:-0} + 1 )); out=''
-    if [ "$cur" != "$last" ] || [ $sweeps -ge 180 ]; then
-        sweeps=0
-        out=$(/system/bin/sh /data/local/tmp/ensure_app_storage.sh 2>/dev/null)
-    fi
-    if [ -n "$last" ] && { [ "$cur" != "$last" ] || [ -n "$out" ]; }; then
-        # A package appeared or went away. LauncherApps caches the app list, so
-        # something installed from Aurora or Play Store is missing from both the
-        # drawer and app search until the launcher re-queries. Restarting the
-        # launcher forces that and does not touch whatever app is in front.
-        am force-stop com.android.launcher3 2>/dev/null
-        echo "$(date) package list changed -> launcher refreshed ${out:+($out)}" >> /data/app_storage.log
-    elif [ -n "$out" ]; then
-        echo "$(date) $out" >> /data/app_storage.log
-    fi
-    last=$cur
-done
-APPLOOP
+cp -f "$STAGE/guest_app_storage_loop.sh" "$STAGE/data/local/tmp/app_storage_loop.sh" || { echo "ERROR: $STAGE/guest_app_storage_loop.sh missing"; exit 4; }
 chmod 755 "$STAGE/data/local/tmp/app_storage_loop.sh" 2>/dev/null || true
 
 echo "=== 6. $(date +%T) Setting up /system/xbin/su (KernelSU Bridge) ==="
@@ -9664,35 +9262,12 @@ if grep -q '^ro.build.version.oneui=' "$ROOTFS/system/build.prop" 2>/dev/null &&
         # the answer for "no such mode"; MACRO's mode entry is turned off with it.
         cf="$STAGE/data/oneos_cameradata/camera-feature.xml"
         # Both only for the image's own (S26 Ultra) camera: the A series' one (above) knows the A phones' modes and sizes.
-        [ -f "$cf" ] && [ "$ONEUI_A_CAMERA" = 0 ] && sed -i -e 's/="LIVE_FOCUS_LITE"/=""/g' \
-            -e '/name="SHOOTING_MODE_MACRO"/{s/back="MACRO"/back=""/;s/enable="true"/enable="false"/}' "$cf"
-        # Picture sizes the image's camera app has no entry for (One UI 9.5's knows the 170 below, the
-        # RESOLUTION_* of its resolution table; 11-20 report 1010d28b, A17: "getResolution : argument is invalid
-        # - 3408x2556", the camera never opened) become the known size of the same shape, the largest not
-        # bigger (else the smallest bigger one). Only for the S948B image's app (ro.product.system.model).
-        if [ -f "$cf" ] && [ "$ONEUI_A_CAMERA" = 0 ] && grep -q '^ro.product.system.model=SM-S948' "$ROOTFS/system/build.prop" 2>/dev/null; then
-            CAMRES="3264x2448 2560x1920 2048x1536 1600x1200 1280x960 640x480 1920x1080 1280x720 352x288 320x240 176x144 3264x1836 2560x1440 2048x1152 2592x1944 1440x1080 4128x3096 4128x2322 1024x576 3840x2160 5312x2988 3984x2988 2976x2976 1072x1072 2448x2448 4608x2592 1440x1440 1920x1440 2592x1458 3344x3344 1936x1936 1920x1920 1088x1088 2576x1932 960x960 4608x3456 4032x3024 4032x2268 2880x2160 3024x3024 2160x2160 1066x800 800x800 1616x1212 1600x900 720x720 3456x3456 1536x1536 720x540 540x540 3088x3088 4032x1960 3264x1592 2224x1080 3648x2052 3648x2736 2736x2736 4032x1908 3968x2232 3968x1880 2280x1080 4608x2184 2288x1080 3216x1528 2640x1288 3216x1808 2640x1488 2944x2208 2640x1980 2208x2208 1968x1968 4032x1800 4032x1816 3968x1784 2400x1080 3216x1448 4000x1800 4000x2252 4000x3000 2992x2992 9248x6936 7680x4320 12000x9000 7296x5472 5888x4416 3840x1644 1920x824 7680x3296 4000x1868 3968x1852 3216x1500 2320x1080 8160x6120 3968x1832 2336x1080 4000x1844 3216x1488 4000x1848 3392x1564 3392x1580 3392x1908 3392x2544 2544x2544 16320x12240 3840x1648 7936x4464 5472x5472 7936x3700 7936x3664 7936x3572 8160x4592 6112x6112 8160x3808 8160x3768 9248x5204 6928x6928 9248x4312 9248x4268 9248x4164 12000x6752 8992x8992 12000x5596 12000x5540 12000x5400 16320x9180 12240x12240 16320x7612 16320x7532 7680x3248 3840x1624 2560x1080 1712x720 7680x2784 3840x1392 2976x1080 1984x720 1920x808 1920x696 4000x1716 3968x1700 4000x1688 4000x1456 3840x2880 5712x4284 5712x3212 4272x4272 5712x2636 7680x2160 3968x1116 3328x936 2240x630 1920x540 4000x1124 3056x1412 3056x1720 3056x2296 2288x2288 1920x2160 3840x4320 4640x3480 4640x2612 3472x3472 4640x2142 4640x1988 3008x2256 3008x1692 2256x2256 3008x1388 4080x3060 960x540"
-            if $BB awk -v known="$CAMRES" '
-                BEGIN { n = split(known, k, " "); for (i = 1; i <= n; i++) ok[k[i]] = 1 }
-                function pick(w, h,    i, a, b, kw, kh, best, ba, up, ua) {
-                    best = ""; ba = 0; up = ""; ua = 0
-                    for (i = 1; i <= n; i++) { split(k[i], a, "x"); kw = a[1] + 0; kh = a[2] + 0
-                        b = kw * h - kh * w; if (b < 0) b = -b; if (b * 100 > kh * h) continue
-                        if (kw * kh <= w * h) { if (kw * kh > ba) { ba = kw * kh; best = k[i] } }
-                        else if (ua == 0 || kw * kh < ua) { ua = kw * kh; up = k[i] } }
-                    return best != "" ? best : up }
-                { line = $0; out = ""
-                  while (match(line, /value="[0-9]+x[0-9]+"/)) {
-                      v = substr(line, RSTART + 7, RLENGTH - 8); split(v, d, "x"); r = v
-                      if (!(v in ok)) { r = pick(d[1] + 0, d[2] + 0); if (r == "") r = v; else if (r != v) changed++ }
-                      out = out substr(line, 1, RSTART - 1) "value=\"" r "\""; line = substr(line, RSTART + RLENGTH) }
-                  print out line }
-                END { print changed + 0 > "/dev/stderr" }' "$cf" > "$cf.tmp" 2> "$cf.n" && [ -s "$cf.tmp" ]; then
-                mv -f "$cf.tmp" "$cf"; echo "Camera: $(cat "$cf.n") picture sizes the image's camera app does not know set to its nearest of the same shape"
-            else
-                rm -f "$cf.tmp"
+        if [ -f "$cf" ] && [ "$ONEUI_A_CAMERA" = 0 ]; then
+            _clamp=0
+            grep -q '^ro.product.system.model=SM-S948' "$ROOTFS/system/build.prop" 2>/dev/null && _clamp=1
+            if _cn=$(sanitize_camera_feature_xml "$cf" "$_clamp") && [ "$_clamp" = 1 ]; then
+                echo "Camera: $_cn picture sizes the image's camera app does not know set to its nearest of the same shape"
             fi
-            rm -f "$cf.n"
         fi
         chown -R 0:0 "$STAGE/data/oneos_cameradata"; chmod -R go-w "$STAGE/data/oneos_cameradata"
         echo "Camera: One UI's /system/cameradata copied for the guest ($(ls "$STAGE/data/oneos_cameradata" | wc -l) entries)"

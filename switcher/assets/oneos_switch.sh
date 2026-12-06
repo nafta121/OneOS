@@ -168,7 +168,7 @@ fi
 [ -d "$STAGE" ] && [ ! -L "$STAGE" ] || refuse "$STAGE is missing or not a directory"
 root_only "$STAGE" || app_refuse "$STAGE is not root's or is writable by others ($(stat -c '%U:%G %A' "$STAGE" 2>/dev/null))"
 [ -f "$STAGE/system.raw" ] || refuse "the guest image ($STAGE/system.raw) is not staged"
-for f in oneos_switch.sh guest_prepare.sh guest_start.sh guest_props.sh return_to_oneui.sh libsec-ril-patch.sh \
+for f in oneos_switch.sh guest_prepare.sh guest_camera_a16.sh guest_net_fix.sh guest_app_storage_loop.sh guest_start.sh guest_props.sh return_to_oneui.sh libsec-ril-patch.sh \
          check_host_apex.sh bridges.sh fold8_coloros.sh guest_google.sh zygote_exec guards.txt services_patched.jar; do
     [ -f "$STAGE/$f" ] || refuse "$STAGE/$f is missing"
 done
@@ -195,7 +195,7 @@ if [ "$APP" = 1 ]; then
     bad=$(awk 'NF != 2 || length($1) != 64 || $1 ~ /[^0-9a-f]/ || $2 !~ /^[A-Za-z0-9_][A-Za-z0-9._-]*$/ ||
                $2 == "system.raw" || seen[$2]++ { print NR ": " $0 }' "$SUMS" | head -3)
     [ -z "$bad" ] || refuse "files.sha256 has malformed lines: $bad"
-    for need in oneos_switch.sh guest_prepare.sh guest_start.sh guest_props.sh return_to_oneui.sh libsec-ril-patch.sh \
+    for need in oneos_switch.sh guest_prepare.sh guest_camera_a16.sh guest_net_fix.sh guest_app_storage_loop.sh guest_start.sh guest_props.sh return_to_oneui.sh libsec-ril-patch.sh \
                 check_host_apex.sh bridges.sh zygote_exec guards.txt $GUARD_JARS; do
         awk -v n="$need" '$2 == n { f = 1 } END { exit !f }' "$SUMS" || refuse "files.sha256 does not list $need"
     done
@@ -786,7 +786,7 @@ esac
 # 0.5.59: One UI's own Dolby setting, while its audioserver still runs (S24 Ultra PixelOS 3ac668b3: One UI had Dolby
 # off, OneOS turned it on with the Auto profile in the guest and short videos "pumped"). guest_start.sh follows it.
 rm -f "$STAGE/data/oneos_host_dolby"
-HDOLBY=$(timeout 10 dumpsys media.audio_flinger 2>/dev/null | grep -o 'dolby_\(enable\|profile\)=[0-9]*' | tail -n 2 | tr '\n' ' ')
+HDOLBY=$(timeout 10 dumpsys media.audio_flinger 2>/dev/null | grep -Eo 'dolby_(enable|profile)=[0-9]*' | tail -n 2 | tr '\n' ' ')
 case "$HDOLBY" in *dolby_enable=*) [ -d "$STAGE/data" ] && echo "$HDOLBY" > "$STAGE/data/oneos_host_dolby"; echo "One UI's Dolby: $HDOLBY" ;; *) echo "One UI's Dolby: not read (the guest keeps Dolby on, Auto)" ;; esac
 rm -f "$STAGE/host_display"
 echo "preflight: display reset done $(date +%T)"
@@ -4831,7 +4831,7 @@ while true; do
 
             # Pixel Fold8 / Fold8 Ultra: start the system-UID sensor reader in the guest namespace
             # (fold8_pixel.sh prepare made runtime.sh only for those two sets).
-            if { [ \"${ONEOS_PROFILE:-}\" = f8 ] || [ \"${ONEOS_PROFILE:-}\" = f8u ]; } && grep -q '\"set\": \"\\(pixel-f8u\\{0,1\\}\\|lineage\\|infinityx\\)\",' \"$STAGE/.oneos_stage\" && [ -f \"$STAGE/data/oneos_pixel_hinge/runtime.sh\" ]; then
+            if { [ \"${ONEOS_PROFILE:-}\" = f8 ] || [ \"${ONEOS_PROFILE:-}\" = f8u ]; } && grep -qE '\"set\": \"(pixel-f8u?|lineage|infinityx)\",' \"$STAGE/.oneos_stage\" && [ -f \"$STAGE/data/oneos_pixel_hinge/runtime.sh\" ]; then
                 $BB nsenter -t \$PID -m /system/bin/sh /data/oneos_genv.sh /system/bin/sh /data/oneos_pixel_hinge/runtime.sh runtime >\"$STAGE/pixel_hinge_runtime.log\" 2>&1 || echo '[UI Activator] Pixel hinge relay unavailable; native sensor fallback active'
             fi
 
@@ -5077,7 +5077,7 @@ HEAT_CAP=0; [ "${ONEOS_HEAT_CAP:-1}" = 1 ] && HEAT_CAP=1
 HEAT_CAP_GPU=0; [ $HEAT_CAP = 1 ] && [ "${ONEOS_HEAT_CAP_GPU:-1}" = 1 ] && HEAT_CAP_GPU=1
 GUEST_THERMAL_MAP=0
 # 0.5.56: Evolution X (evox17-*) too, the same Pixel framework and JobScheduler (EvoX audit, 12-01).
-[ "${ONEOS_GUEST_THERMAL_MAP:-1}" = 1 ] && grep -q '^  "image": "\(pixel\|evox\)' "$STAGE/.oneos_stage" 2>/dev/null && GUEST_THERMAL_MAP=1
+[ "${ONEOS_GUEST_THERMAL_MAP:-1}" = 1 ] && grep -qE '^  "image": "(pixel|evox)' "$STAGE/.oneos_stage" 2>/dev/null && GUEST_THERMAL_MAP=1
 # ColorOS too (0.5.20): Samsung's HAL says SEVERE from 45 C skin, and ColorOS throttles its frames and
 # animations at SEVERE (A36 11-17, charging at 43-45 C: "superrrr laggy"; status NONE live: smooth again).
 [ "${ONEOS_GUEST_THERMAL_MAP:-1}" = 1 ] && [ "$GUEST_OPLUS" = 1 ] && GUEST_THERMAL_MAP=1
@@ -5093,16 +5093,10 @@ if [ $HEAT_CAP = 1 ] || [ $GUEST_THERMAL_MAP = 1 ]; then
     CFL=/sys/devices/system/cpu/cpufreq_limit/cpufreq_max_limit
     GMC=/sys/kernel/gpu/gpu_max_clock
     GTMU=/sys/kernel/gpu/gpu_tmu
-    gpu_freqs() {
-        if [ -r /sys/class/kgsl/kgsl-3d0/gpu_available_frequencies ]; then
-            awk '{for(i=1;i<=NF;i++)if(\$i~/^[0-9]+\$/)printf \"%d \", int(\$i/1000000)}' /sys/class/kgsl/kgsl-3d0/gpu_available_frequencies
-        elif [ -r /sys/kernel/gpu/gpu_freq_table ]; then
-            awk '{for(i=1;i<=NF;i++)if(\$i~/^[0-9]+\$/)printf \"%d \", \$i}' /sys/kernel/gpu/gpu_freq_table
-        fi
-    }
+    gpu_freqs() { STAGE=$STAGE BB=$BB /system/bin/sh $STAGE/fold8_coloros.sh gpu-freqs 2>/dev/null; }
     gpu_top=0
     if [ $HEAT_CAP_GPU = 1 ] && [ -w \$GMC ]; then
-        gpu_top=\$(gpu_freqs | awk '{for(i=1;i<=NF;i++)if(\$i>m)m=\$i}END{print m+0}')
+        gpu_top=\$(STAGE=$STAGE BB=$BB /system/bin/sh $STAGE/fold8_coloros.sh gpu-max 2>/dev/null)
         case \"\$gpu_top\" in ''|0|*[!0-9]*) gpu_top=0 ;; esac
     fi
     if [ $HEAT_CAP = 1 ]; then
@@ -5131,7 +5125,7 @@ if [ $HEAT_CAP = 1 ] || [ $GUEST_THERMAL_MAP = 1 ]; then
         fi
         echo \"\$(date +%T) \$1: full clock:\$c\" >> \$F
     }
-    lvl=0; chl=0; first=1; tl=-1; lp=''
+    lvl=0; chl=0; first=1; seen_sk=0; tl=-1; lp=''
     while true; do
         if [ -f $STAGE/data/oneos_rec_stop ] || [ ! -s $STAGE/guest_mntns ]; then
             [ \$lvl = 0 ] || full stopped
@@ -5152,6 +5146,7 @@ if [ $HEAT_CAP = 1 ] || [ $GUEST_THERMAL_MAP = 1 ]; then
         P=\$(pidof system_server | awk '{print \$1}')
         sk=''
         [ -n \"\$P\" ] && sk=\$(timeout 10 $BB nsenter -t \$P -m /system/bin/sh /data/oneos_genv.sh /system/bin/dumpsys thermalservice 2>/dev/null | sed -n '/^Current temperatures from HAL/,/^[^[:space:]]/p' | sed -n 's/.*mValue=\([-0-9.]*\), mType=[0-9]*, mName=SKIN,.*/\1/p' | head -n 1)
+        [ -n \"\$sk\" ] && seen_sk=1
         if [ -n \"\$sk\" ] && [ $GUEST_THERMAL_MAP = 1 ]; then
             [ \"\$P\" = \"\$lp\" ] || tl=-1
             lp=\$P
@@ -5163,14 +5158,14 @@ if [ $HEAT_CAP = 1 ] || [ $GUEST_THERMAL_MAP = 1 ]; then
                 tl=\$nt
             fi
         fi
-        if [ -n \"\$sk\" ] && [ $HEAT_CAP = 1 ]; then
-            new=\$(awk -v s=\"\$sk\" -v g=\"\$gt\" -v l=\$lvl 'BEGIN { t[1] = 45; t[2] = 47; t[3] = 50; u[1] = 70000; u[2] = 75000; u[3] = 80000; while (l < 3 && (s >= t[l + 1] || (g > 0 && g >= u[l + 1]))) l++; while (l > 0 && s < t[l] - 2 && (g <= 0 || g < u[l] - 5000)) l--; print l }')
+        if [ $HEAT_CAP = 1 ] && { [ -n \"\$sk\" ] || [ \"\$gt\" -gt 0 ]; }; then
+            new=\$(awk -v s=\"\$sk\" -v seen=\"\$seen_sk\" -v g=\"\$gt\" -v l=\$lvl 'BEGIN { t[1] = 45; t[2] = 47; t[3] = 50; u[1] = 70000; u[2] = 75000; u[3] = 80000; while (l < 3 && ((s != \"\" && s + 0 >= t[l + 1]) || (g > 0 && g >= u[l + 1]))) l++; while (l > 0 && (s != \"\" ? s + 0 < t[l] - 2 : seen == 0) && (g <= 0 || g < u[l] - 5000)) l--; print l }')
             # 0.5.31: charging with the screen on (owner's A36, HyperOS, 45 W: 0.6-1.6 A into the battery while in use,
             # the direct charger at 47-52 C; One UI charges much faster in use). One UI's SSRM holds the clocks back
             # while charging; here the direct charger's temperature (battery/dchg_temp, 0.1 C) sets a level too:
             # from 44 C 80%, from 48 C 65% (2 C hysteresis). The stricter of the two levels applies.
             ch=0; dt=0
-            if [ \"\$bstat\" = Charging ]; then
+            if [ \"\$bstat\" = Charging ] && [ -n \"\$sk\" ]; then
                 dt=\$(cat /sys/class/power_supply/battery/dchg_temp 2>/dev/null)
                 case \"\$dt\" in ''|*[!0-9]*) dt=0 ;; esac
                 # 0.5.57 (owner, A36 ColorOS on a car charger: 'make it smooth'): only once the phone is warm in the hand
@@ -5183,7 +5178,8 @@ if [ $HEAT_CAP = 1 ] || [ $GUEST_THERMAL_MAP = 1 ]; then
                 [ \$scr_on = 1 ] && [ \$dt -gt 0 ] && [ \$warm = 1 ] && ch=\$(awk -v d=\$dt -v l=\$chl 'BEGIN { t[1] = 440; t[2] = 480; while (l < 2 && d >= t[l + 1]) l++; while (l > 0 && d < t[l] - 20) l--; print l }')
             fi
             chl=\$ch
-            [ \$ch -gt \$new ] && new=\$ch && sk=\"\$sk (charging, direct charger \$((dt / 10)))\"
+            sk_log=\${sk:-n/a}
+            [ \$ch -gt \$new ] && new=\$ch && sk_log=\"\$sk_log (charging, direct charger \$((dt / 10)))\"
             if [ \"\$new\" = 0 ] && [ \$first = 1 ]; then
                 capped=''
                 for p in /sys/devices/system/cpu/cpufreq/policy*; do
@@ -5193,10 +5189,10 @@ if [ $HEAT_CAP = 1 ] || [ $GUEST_THERMAL_MAP = 1 ]; then
                     gcur=\$(cat \$GMC 2>/dev/null)
                     [ -n \"\$gcur\" ] && [ \"\$gcur\" != \"\$gpu_top\" ] && capped=1
                 fi
-                if [ -n \"\$capped\" ]; then full \"skin \$sk C, a cap from before the switch lifted\"
-                else echo \"\$(date +%T) skin \$sk C: no cap\" >> \$F; fi
+                if [ -n \"\$capped\" ]; then full \"skin \$sk_log C, a cap from before the switch lifted\"
+                else echo \"\$(date +%T) skin \$sk_log C: no cap\" >> \$F; fi
             elif [ \"\$new\" = 0 ] && [ \$lvl != 0 ]; then
-                full \"skin \$sk C, level \$lvl to 0\"
+                full \"skin \$sk_log C, level \$lvl to 0\"
             elif [ \"\$new\" != 0 ] && [ \"\$new\" != \$lvl ]; then
                 case \$new in 1) pct=80; gpct=85 ;; 2) pct=65; gpct=70 ;; *) pct=50; gpct=55 ;; esac
                 c=''
@@ -5214,10 +5210,11 @@ if [ $HEAT_CAP = 1 ] || [ $GUEST_THERMAL_MAP = 1 ]; then
                         c=\"\$c gpu=\$(cat \$GMC 2>/dev/null)/\$gpu_top\"
                     fi
                 fi
-                echo \"\$(date +%T) skin \$sk C (gpu \$((gt / 1000)) C), level \$lvl to \$new: CPU \$pct% / GPU \$gpct%:\$c\" >> \$F
+                echo \"\$(date +%T) skin \$sk_log C (gpu \$((gt / 1000)) C), level \$lvl to \$new: CPU \$pct% / GPU \$gpct%:\$c\" >> \$F
             fi
-            lvl=\$new; first=0
+            lvl=\$new
         fi
+        [ -n \"\$sk\" ] || [ \"\$gt\" -gt 0 ] && first=0
         # Poll every 20 s when cool & unthrottled to halve nsenter/dumpsys overhead; 10 s when warm/charging/throttled.
         if [ \$lvl = 0 ] && [ \$tl -le 0 ] && [ \"\$bstat\" != Charging ] && [ \"\$bt\" -lt 370 ] && [ \"\$gt\" -lt 60000 ]; then
             sleep 20

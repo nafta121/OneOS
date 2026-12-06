@@ -89,13 +89,43 @@ class Wave3ColorOs17AiMediaTests(unittest.TestCase):
         self.assertIn('OPL="$ROOTFS/odm/etc/public.libraries.txt"', self.gp)
         self.assertIn('VPL="$ROOTFS/vendor/etc/public.libraries.txt"', self.gp)
         self.assertIn('for vlib in libOpenCL.so libcdsprpc.so; do', self.gp)
-        self.assertIn('if type unfarm_dir >/dev/null 2>&1; then', self.gp)
+        self.assertIn('unfarm_dir "$ROOTFS/odm/etc" "$STAGE/odm_publibs_farm"', self.gp)
+
+    def test_zygote_launcher_inherits_optional_adsp_library_path(self):
+        zl = (ROOT / 'switcher/native/zygote_launcher.c').read_text()
+        self.assertIn('{"ADSP_LIBRARY_PATH", NULL},', zl)
+        self.assertIn('strcmp(name, "ADSP_LIBRARY_PATH") != 0', zl)
+        # Compile a host harness using kInherited from zygote_launcher.c to prove propagation.
+        start = zl.index('static const char *const kInherited')
+        end = zl.index('int main(void)', start)
+        harness = (
+            '#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n'
+            + zl[start:end]
+            + 'int main(void) {\n'
+            + '  for (size_t i = 0; i < sizeof(kInherited)/sizeof(kInherited[0]); i++) {\n'
+            + '    const char *n = kInherited[i][0]; const char *v = getenv(n);\n'
+            + '    if (!v || !*v) v = kInherited[i][1];\n'
+            + '    if (v) printf("%s=%s\\n", n, v);\n'
+            + '  }\n  return 0;\n}\n'
+        )
+        with tempfile.TemporaryDirectory() as td:
+            csrc = Path(td) / 'zl_env.c'
+            cbin = Path(td) / 'zl_env'
+            csrc.write_text(harness)
+            subprocess.run(['cc', '-O2', '-Wall', '-Wextra', '-Werror', str(csrc), '-o', str(cbin)], check=True)
+            r1 = subprocess.run([str(cbin)], env={'ADSP_LIBRARY_PATH': '/odm/lib64/aiframe;/vendor/dsp/cdsp'}, capture_output=True, text=True, check=True)
+            self.assertIn('ADSP_LIBRARY_PATH=/odm/lib64/aiframe;/vendor/dsp/cdsp', r1.stdout.splitlines())
+            r2 = subprocess.run([str(cbin)], env={}, capture_output=True, text=True, check=True)
+            self.assertFalse(any(l.startswith('ADSP_LIBRARY_PATH=') for l in r2.stdout.splitlines()))
 
     def test_selective_hot_path_dexopt(self):
         self.assertIn('ONEOS_GUEST_HOT_DEXOPT:-1', self.gp)
         self.assertIn('oneos_hot_dexopt.disable', self.gp)
-        self.assertIn('if [ $up -eq 9 ] && [ ! -f /data/oneos_dexopt.enable ] && [ ! -f /data/oneos_hot_dexopt.disable ]; then', self.gp)
-        self.assertIn('/data/oneos_hot_dexopt.done', self.gp)
+        self.assertIn('cp -f "$STAGE/guest_app_storage_loop.sh" "$STAGE/data/local/tmp/app_storage_loop.sh"', self.gp)
+        loop_path = ROOT / 'switcher/assets/guest_app_storage_loop.sh'
+        loop_src = loop_path.read_text()
+        self.assertIn('if [ $up -eq 9 ] && [ ! -f /data/oneos_dexopt.enable ] && [ ! -f /data/oneos_hot_dexopt.disable ]; then', loop_src)
+        self.assertIn('[ "$compiled" -gt 0 ] && echo "$key" > /data/oneos_hot_dexopt.done', loop_src)
         for pkg in (
             'com.android.systemui',
             'com.oplus.launcher',
@@ -105,18 +135,39 @@ class Wave3ColorOs17AiMediaTests(unittest.TestCase):
             'com.oplus.aiunit',
             'com.oplus.battery',
         ):
-            self.assertIn(pkg, self.gp)
-        # Verify the embedded app_storage_loop.sh itself passes sh -n
-        m = re.search(r"cat > \"\$STAGE/data/local/tmp/app_storage_loop\.sh\" <<'APPLOOP'\n(.*?)\nAPPLOOP\n", self.gp, re.S)
-        self.assertIsNotNone(m, 'app_storage_loop.sh heredoc not found')
-        with tempfile.NamedTemporaryFile('w', suffix='.sh', delete=False) as tf:
-            tf.write(m.group(1) + '\n')
-            tpath = Path(tf.name)
-        try:
-            r = subprocess.run(['sh', '-n', str(tpath)], capture_output=True, text=True)
-            self.assertEqual(0, r.returncode, r.stderr)
-        finally:
-            tpath.unlink(missing_ok=True)
+            self.assertIn(pkg, loop_src)
+        for p in (loop_path, ROOT / 'switcher/assets/guest_net_fix.sh'):
+            r = subprocess.run(['sh', '-n', str(p)], capture_output=True, text=True)
+            self.assertEqual(0, r.returncode, f'{p.name}: {r.stderr}')
+        # Behavioral execution test: compiled=0 must NOT write .done; compiled>0 MUST write .done.
+        m = re.search(
+            r'if \[ \$up -eq 9 \].*?^\s{4}fi$',
+            loop_src,
+            re.S | re.M,
+        )
+        self.assertIsNotNone(m, 'hot_dexopt block not found')
+        block = m.group(0).replace(') < /dev/null > /dev/null 2>&1 &', ')')
+        for cmd_rc, expect_done in ((1, False), (0, True)):
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                (root / 'data').mkdir()
+                (root / 'bin').mkdir()
+                (root / 'system/framework').mkdir(parents=True)
+                (root / 'system/framework/framework.jar').write_bytes(b'fake-framework-jar')
+                pm_bin = root / 'bin/pm'
+                pm_bin.write_text('#!/bin/sh\n[ "$2" = com.android.systemui ]\n')
+                pm_bin.chmod(0o755)
+                cmd_bin = root / 'bin/cmd'
+                cmd_bin.write_text(f'#!/bin/sh\nexit {cmd_rc}\n')
+                cmd_bin.chmod(0o755)
+                test_block = (
+                    f'PATH="{root}/bin:$PATH"\nup=9\n'
+                    + block.replace('/data/', f'{root}/data/').replace('/system/framework/', f'{root}/system/framework/')
+                )
+                r = subprocess.run(['sh', '-c', test_block], capture_output=True, text=True)
+                self.assertEqual(0, r.returncode, r.stderr)
+                done = root / 'data/oneos_hot_dexopt.done'
+                self.assertEqual(expect_done, done.exists(), f'cmd_rc={cmd_rc} done={done.exists()}')
 
 
 if __name__ == '__main__':

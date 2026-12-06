@@ -211,7 +211,7 @@ if [ -n "$BB" ] && [ -n "$gp" ] && [ ! -L "$DR" ] && rm -rf "$DR" 2>/dev/null &&
     # Screen timeout (0.5.57, A26 Nothing OS/LineageOS: the picker could lower it once, then not change it; two
     # reports had nothing after the taps): the settings history's screen_off_timeout writes (value, package,
     # time) and the power service's timeout state. Only those lines: the full settings dump holds personal values.
-    { gd settings | "$BB" grep -i 'screen_off_timeout\|adaptive_sleep'
+    { gd settings | "$BB" grep -iE 'screen_off_timeout|adaptive_sleep'
       echo "== power"
       gd power | "$BB" grep -E 'mScreenOffTimeoutSetting|MaximumScreenOffTimeout|mAttentive|mSleepTimeout|Screen off timeout|mUserActivityTimeoutOverride|mIsSettingEnabled|mMaxExtensionMillis|BatterySaverEnabled|Battery Saver is currently'
     } > "$DR/screen_timeout.txt" 2>&1 &
@@ -345,11 +345,7 @@ if [ -f $S/heat_cap.active ]; then
     if [ -w "$GMC" ] && [ -f "$S/gpu_max_clock.capped" ]; then
         gtop=$(cat "$S/gpu_max_clock.capped" 2>/dev/null)
         case "$gtop" in ''|0|*[!0-9]*)
-            if [ -r /sys/class/kgsl/kgsl-3d0/gpu_available_frequencies ]; then
-                gtop=$(awk '{for(i=1;i<=NF;i++)if($i~/^[0-9]+$/){v=int($i/1000000);if(v>m)m=v}}END{print m+0}' /sys/class/kgsl/kgsl-3d0/gpu_available_frequencies)
-            elif [ -r /sys/kernel/gpu/gpu_freq_table ]; then
-                gtop=$(awk '{for(i=1;i<=NF;i++)if($i~/^[0-9]+$/&&$i>m)m=$i}END{print m+0}' /sys/kernel/gpu/gpu_freq_table)
-            fi ;;
+            gtop=$(STAGE="$S" BB="$BB" /system/bin/sh "$S/fold8_coloros.sh" gpu-max 2>/dev/null) ;;
         esac
         case "$gtop" in ''|0|*[!0-9]*) ;; *)
             echo "$gtop" > "$GMC" 2>/dev/null
@@ -627,6 +623,9 @@ done
 echo "Mounts left under $STAGE_ROOT: $(grep -c " $STAGE_ROOT/" /proc/mounts)"
 # The tmpfs behind guest_prepare's system_ext overlay (outside the rootfs).
 umnt -l /data/local/tmp/oneos/system_ext_ov || true
+if ! grep -q " $STAGE_ROOT/" /proc/mounts; then
+    rm -f "$S/session/framework.oneui8.session.jar" "$S/session/libcamera_client.oneui8.session.so"
+fi
 
 # The return reboots unless ONEOS_RETURN_MODE=inplace and everything the
 # in-place return relies on is there. In place is only ever attempted with the

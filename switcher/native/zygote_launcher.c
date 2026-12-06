@@ -64,6 +64,7 @@ static const char *const kInherited[][2] = {
     {"EXTERNAL_STORAGE", "/sdcard"},
     {"ASEC_MOUNTPOINT", "/mnt/asec"},
     {"ANDROID_ASSETS", "/system/app"},
+    {"ADSP_LIBRARY_PATH", NULL},
 };
 
 int main(void) {
@@ -81,11 +82,13 @@ int main(void) {
         const char *value = getenv(name);
         if (!value || !*value) value = kInherited[i][1];
         if (!value) {
-            fprintf(stderr, "zygote_launcher: %s is not set\n", name);
+            if (strcmp(name, "ADSP_LIBRARY_PATH") != 0)
+                fprintf(stderr, "zygote_launcher: %s is not set\n", name);
             continue;
         }
         size_t len = strlen(name) + strlen(value) + 2;
         char *entry = malloc(len);
+        if (!entry) { perror("malloc"); exit(1); }
         snprintf(entry, len, "%s=%s", name, value);
         envp[n++] = entry;
     }

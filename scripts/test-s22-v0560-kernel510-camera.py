@@ -151,8 +151,32 @@ class Kernel510AndFarmDirTests(unittest.TestCase):
         self.assertIn('/system/etc/public.libraries-qti*.txt', self.src)
         self.assertIn('${SAMCAM_CAMERADATA:-/system/cameradata}', self.src)
         self.assertIn('ONEOS_GUEST_SAMCAM_CAMRES', self.src)
-        self.assertIn('s/="LIVE_FOCUS_LITE"/=""/g', self.src)
-        self.assertIn('name="SHOOTING_MODE_MACRO"', self.src)
+        self.assertIn('. "$STAGE/guest_camera_a16.sh"', self.src)
+        cam_src = (ROOT / 'switcher/assets/guest_camera_a16.sh').read_text()
+        self.assertIn('s/="LIVE_FOCUS_LITE"/=""/g', cam_src)
+        self.assertIn('name="SHOOTING_MODE_MACRO"', cam_src)
+        # Live behavioral test of sanitize_camera_feature_xml()
+        with tempfile.TemporaryDirectory() as td:
+            xml_p = Path(td) / 'camera-feature.xml'
+            xml_p.write_text(
+                '<resources>\n'
+                '  <local name="SHOOTING_MODE_LIVE_FOCUS" value="LIVE_FOCUS_LITE"/>\n'
+                '  <local name="SHOOTING_MODE_MACRO" back="MACRO" enable="true"/>\n'
+                '  <local name="BACK_CAM_RES" value="3408x2556"/>\n'
+                '  <local name="FRONT_CAM_RES" value="4000x3000"/>\n'
+                '</resources>\n'
+            )
+            r_cam = subprocess.run(
+                ['sh', '-c', f'BB=""\n. "{ROOT / "switcher/assets/guest_camera_a16.sh"}"\nsanitize_camera_feature_xml "{xml_p}" 1\n'],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(0, r_cam.returncode, r_cam.stderr)
+            self.assertEqual('1', r_cam.stdout.strip())
+            out_xml = xml_p.read_text()
+            self.assertIn('value=""', out_xml)
+            self.assertIn('back="" enable="false"', out_xml)
+            self.assertIn('value="3392x2544"', out_xml)
+            self.assertIn('value="4000x3000"', out_xml)
         # Live awk verification of super_night.mpi precision filter:
         # strips missing super_night.mpi.so.v2 while keeping present foo.so.v1.
         with tempfile.TemporaryDirectory() as td:
@@ -206,7 +230,13 @@ class Kernel510AndFarmDirTests(unittest.TestCase):
 class OneUi8CameraPatchersTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.src = GUEST_PREPARE.read_text()
+        cls.src = (ROOT / 'switcher/assets/guest_camera_a16.sh').read_text()
+
+    def test_return_to_oneui_cleans_session_camera_jar_and_so(self):
+        rt = (ROOT / 'switcher/assets/return_to_oneui.sh').read_text()
+        clean_idx = rt.index('rm -f "$S/session/framework.oneui8.session.jar" "$S/session/libcamera_client.oneui8.session.so"')
+        split_idx = rt.index('if [ "$MODE" != inplace ]; then')
+        self.assertLess(clean_idx, split_idx)
 
     def test_all_known_hashes_present(self):
         fw_fn = extract_sh_func(self.src, 'oneui8_patch_framework_jar')

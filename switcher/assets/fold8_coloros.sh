@@ -554,5 +554,7 @@ runtime)
         done
     fi
     ;;
+gpu-freqs) gpu_freqs ;;
+gpu-max) gpu_max ;;
 *) fail 'expected prepare or runtime' ;;
 esac
